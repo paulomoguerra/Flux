@@ -1,0 +1,71 @@
+# Flux
+
+[Português do Brasil](README.pt-BR.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+
+Flux is a voice assistant for Apple Silicon Macs. Hold a shortcut to speak in Portuguese or English, or type into the console. A small movable panel shows what Flux heard, the action in progress, and the reply.
+
+<p align="center"><img src="docs/screens/conversation.png" width="850" alt="Flux Studio with a voice control panel and a short conversation in Portuguese"></p>
+
+## Try a conversation
+
+1. Open a chat in T3 Code and say **“Escreve assim.”** Wait for **“Pode ditar.”**
+2. Say **“Ativa as automações.”** Check the draft in the editor.
+3. Say **“Envia.”** Flux checks the same window, thread, field and text before pressing the submit arrow. It distinguishes submitting a message, queuing it and steering a task. The draft expires after three minutes.
+
+Try this first in a disposable chat. A successful submission can start work in the receiving app.
+
+<p align="center"><img src="docs/screens/rest.png" width="175" alt="Idle Flux panel with Listen, expand and close controls"> &nbsp; <img src="docs/screens/feedback.png" width="374" alt="Expanded panel showing the recognized question and its answer"></p>
+
+## What you can do
+
+| Say | What Flux checks |
+| --- | --- |
+| “Rola a conversa pra baixo.” | The WhatsApp message pane moved, independently of the sidebar. |
+| “Mais um pouco.” | The preceding scroll was verified in this window within 15 seconds. |
+| “Não, troca 10 por 11.” | The original draft still matches and the edit has a single interpretation. |
+| “Sobre o que é essa matéria?” then “E a Siri?” | The same document is open. Flux reads it again for the follow-up. |
+| “Onde paramos?” | Local task history contains a relevant request and outcome. |
+
+The app also supports named buttons, browser tabs, voice notes, video controls, personal spelling corrections and reusable local routines. Coverage varies with what each app exposes through Accessibility.
+
+## Build on macOS
+
+This is a source release for developers. Use an Apple Silicon Mac with macOS 26 or later, Xcode 27, the Metal toolchain and XcodeGen. Apple Intelligence powers the macOS model. Some visual features require macOS 27.
+
+```sh
+git clone https://github.com/paulomoguerra/Flux.git
+cd Flux
+brew install xcodegen
+xcodebuild -downloadComponent MetalToolchain
+./script/build_and_run.sh
+```
+
+The first build resolves Swift packages and compiles MLX. The project uses local ad hoc signing by default. Run `zsh Scripts/generate.sh` to regenerate the Xcode project from [project.yml](project.yml) and [the dependency lockfile](Config/Package.resolved). For a local Release build, run `zsh Scripts/build.sh Release`. The app appears under `DerivedData/Build/Products/Release/`.
+
+Install [Cua Driver](https://cua.ai/driver) for desktop control. Grant the driver Accessibility and Screen Recording in macOS when needed. Flux needs microphone access for speech. Some custom hotkeys need Input Monitoring. Rebuilding with a different signing identity may require granting permissions again.
+
+## Choose how to run it
+
+- **Speech** — Choose live macOS transcription, Parakeet or Whisper Large v3 Turbo. The local models download weights on first use. Spoken replies in Portuguese use `espeak-ng`. The separate Claude Code dictation option sends speech to Anthropic.
+- **Decisions** — Use the macOS model or a local Ollama model. For cloud assistance, sign in to the Claude Code or Codex CLI and select it in Settings. The optional Decisions API has separate billing.
+- **Desktop** — Cua Driver inspects the active window and operates controls. Optional local visual pointing uses the Ollama model `qwen3-vl:2b-instruct`.
+- **Memory** — Manage the dictionary, tasks, journal, facts and learned routines in Settings. The default Markdown vault is `~/FluxVault`.
+
+## Before enabling continuous listening
+
+Explicit commands can send messages or change files without a second confirmation. Start with push-to-talk in a test window. Use **Control + Option + Escape** to stop. The optional speaker filter can make mistakes, especially with noise and recorded voices.
+
+Local speech recognition and a cloud decision model can be used together. Cloud providers may receive the request, interface labels, screenshots or article excerpts. Sharing previous conversations is a separate setting. Release diagnostics under `~/Library/Logs/Flux` contain event types, counts, durations and status codes. The optional journal can contain actual conversation text. Keep it out of bug reports.
+
+## Project guide
+
+- [Voice and speaker verification](Flux/Audio)
+- [Command execution and model integrations](Flux/Engine)
+- [Task memory and learning](Flux/Memory)
+- [macOS interface](Flux/UI)
+- [Tests](FluxTests) and [isolated practice app](Scripts/dev/gym)
+- [Credits and third-party software](docs/CREDITS.md)
+
+## License and credit
+
+Created by [Paulo Mateus](https://github.com/paulomoguerra) and the Flux contributors. The [MIT License](LICENSE) allows commercial use, modification and redistribution. Keep its copyright and permission notice with copies or substantial portions of the code. The bundled fonts retain their [SIL Open Font License notices](Flux/Resources/Fonts). The [icon](Flux/Resources/AppIcon-LICENSE.txt) is available under CC0. External tools, services and model weights have their own terms.

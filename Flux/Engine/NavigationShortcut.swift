@@ -1,0 +1,120 @@
+import Foundation
+
+/// Navigation plain enough to decide without a model: one scroll, one page back, one tab.
+/// It only decides. The executor still finds the pane, checks the recipient and confirms the movement.
+/// Anything that is not a single order, whole and with its direction said, returns nil and goes to the brain.
+@MainActor
+final class NavigationShortcut {
+    /// How long "mais um pouco" still refers to the last scroll.
+    static let memory: TimeInterval = 15
+
+    private struct Scroll {
+        let direction: String
+        let pid: Int
+        let windowID: Int
+        let at: Date
+    }
+    private var last: Scroll?
+
+    /// `app` may come without a window: only "mais um pouco" depends on one. Any other request makes the previous scroll stale.
+    func resolve(_ text: String, app: Toolbox.Target?, now: Date = Date()) -> TerraDecision? {
+        guard let said = Self.order(in: text) else { last = nil; return nil }
+        if Self.continuations.contains(said) {
+            guard let previous = recent(in: app, now: now), app?.windowID == previous.windowID else { return nil }
+            return TerraDecision(action: .scroll, value: previous.direction, target: "little")
+        }
+        last = nil
+        guard let app else { return nil }
+        if let scroll = Self.scroll(said) { return scroll }
+        if app.isWhatsApp, let direction = ChatViewport.explicitDirection(said) {
+            return TerraDecision(action: .scroll, value: direction, target: "normal")
+        }
+        // Outside a browser the same keys do something else: cmd+[ changes the indentation in an editor.
+        guard SafetyGate.isBrowser(app.appName), let keys = Self.browserKeys(said) else { return nil }
+        return TerraDecision(action: .press_keys, value: keys, target: "")
+    }
+
+    /// True when "mais um pouco" would continue a recent scroll and only the window is left to check.
+    /// Read the window, then call `resolve` with the updated target.
+    func needsWindow(_ text: String, app: Toolbox.Target?, now: Date = Date()) -> Bool {
+        guard app?.windowID == nil, let said = Self.order(in: text), Self.continuations.contains(said) else { return false }
+        return recent(in: app, now: now) != nil
+    }
+
+    /// Call only after the executor confirmed the movement, with the target it ended on.
+    /// Other apps do not confirm that they scrolled, so only browsers and WhatsApp can be continued.
+    func record(_ decision: TerraDecision, app: Toolbox.Target?, now: Date = Date()) {
+        last = nil
+        guard decision.action == .scroll, ["up", "down"].contains(decision.value),
+              let app, let windowID = app.windowID, app.isWhatsApp || SafetyGate.isBrowser(app.appName) else { return }
+        last = Scroll(direction: decision.value, pid: app.pid, windowID: windowID, at: now)
+    }
+
+    func reset() { last = nil }
+
+    private func recent(in app: Toolbox.Target?, now: Date) -> Scroll? {
+        guard let last, last.pid == app?.pid, (0...Self.memory).contains(now.timeIntervalSince(last.at)) else { return nil }
+        return last
+    }
+
+    // MARK: - Reading
+
+    /// The order in its plain form. `normal` drops quotes and courtesies, so what they say about the request is checked before.
+    private static func order(in text: String) -> String? {
+        guard !text.contains(where: { "?\"“”".contains($0) }), !Negation.refuses(text) else { return nil }
+        // A recognizer often leaves the question mark out of "dá pra descer" and "can you scroll down".
+        guard !matches(#"\b(?:da (?:pra|para)|voce pode|can you|could you)\b|\bne\W*$"#, AppIndex.fold(text)) else { return nil }
+        let said = QuickCommand.normal(text)
+        return said.isEmpty || said.count > 80 ? nil : said
+    }
+
+    private static let continuations: Set<String> = [
+        "mais", "mais um pouco", "mais um pouquinho", "um pouco mais", "um pouquinho mais", "so mais um pouco", "so mais um pouquinho",
+        "rola mais", "rola mais um pouco", "rola mais um pouquinho", "rola um pouco mais",
+        "more", "a little more", "a bit more", "just a little more", "just a bit more", "scroll more", "scroll a little more", "scroll a bit more",
+    ]
+
+    private static let scrollVerbs: Set<String> = ["rola", "role", "rolar", "desce", "desca", "descer", "sobe", "suba", "subir", "vai", "va", "da", "faz", "scroll", "go"]
+    private static let upWords: Set<String> = ["cima", "sobe", "suba", "subir", "topo", "comeco", "inicio", "up", "top"]
+    private static let downWords: Set<String> = ["baixo", "embaixo", "desce", "desca", "descer", "fim", "final", "rodape", "down", "bottom"]
+
+    /// `QuickCommand` takes "rola" alone as down. Here the direction has to be said, and only one of them.
+    private static func scroll(_ said: String) -> TerraDecision? {
+        let words = said.split(separator: " ").map(String.init)
+        guard let verb = words.first, scrollVerbs.contains(verb),
+              case .scroll(let direction, let amount)? = QuickCommand.parse(said, apps: { _ in nil }) else { return nil }
+        let up = !upWords.isDisjoint(with: words), down = !downWords.isDisjoint(with: words)
+        guard up != down, up == (direction == .up) else { return nil }
+        return TerraDecision(action: .scroll, value: direction.rawValue, target: "\(amount)")
+    }
+
+    /// Left out on purpose: closing and reloading lose what was typed, "troca de aba" does not say which one,
+    /// "volta" alone may mean the scroll, and "próxima página" is usually a link of the page itself.
+    private static func browserKeys(_ said: String) -> String? {
+        for (pattern, keys) in browserOrders where matches("^(?:\(pattern))$", said) { return keys }
+        let words = said.split(separator: " ").map(String.init)
+        if matches(#"^(?:go|switch) to (?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|last) tab$"#, said),
+           let place = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "last"].firstIndex(of: words[words.count - 2]) {
+            return "cmd+\(place + 1)"
+        }
+        if matches(#"^(?:go|switch) to tab (?:number )?[1-8]$"#, said), let number = words.last { return "cmd+\(number)" }
+        // "Vai pra aba 3", "abre a última aba".
+        if case .keys(let keys)? = QuickCommand.parse(said, apps: { _ in nil }), matches(#"^cmd\+[1-9]$"#, keys) { return keys }
+        return nil
+    }
+
+    private static let browserOrders: [(pattern: String, keys: String)] = [
+        (#"(?:(?:vai|va|passa|passe|muda|mude|troca|troque) (?:para |pra )(?:a )?)?(?:proxima (?:aba|guia)|(?:aba|guia) seguinte)"#, "ctrl+tab"),
+        (#"(?:(?:go|switch|move) to )?(?:the )?next tab"#, "ctrl+tab"),
+        (#"(?:(?:vai|va|volta|volte|passa|passe|muda|mude|troca|troque) (?:para |pra )(?:a )?)?(?:aba|guia) anterior|(?:volta|volte) uma (?:aba|guia)"#, "ctrl+shift+tab"),
+        (#"(?:(?:go|go back|switch|move) to )?(?:the )?previous tab"#, "ctrl+shift+tab"),
+        (#"(?:(?:abre|abra|abrir|cria|crie) )?(?:uma )?(?:nova (?:aba|guia)|(?:aba|guia) nova)|(?:abre|abra|cria|crie) (?:uma|outra) (?:aba|guia)"#, "cmd+t"),
+        (#"(?:open )?(?:a )?new tab"#, "cmd+t"),
+        (#"(?:volta|volte|voltar) (?:uma pagina|a pagina|(?:(?:para |pra )(?:a )?|a )pagina anterior)|go back (?:a|one) page|go back to the previous page"#, "cmd+["),
+        (#"(?:avanca|avance|avancar) uma pagina|go forward (?:a|one) page"#, "cmd+]"),
+    ]
+
+    private static func matches(_ pattern: String, _ text: String) -> Bool {
+        text.range(of: pattern, options: .regularExpression) != nil
+    }
+}

@@ -1,0 +1,1507 @@
+import AppKit
+import Foundation
+
+struct ToolOutcome {
+    var text: String
+    var imageBase64: String?
+    /// The user said no to the confirmation. The turn ends here; the model does not get to describe it.
+    var declined = false
+    var chatScroll: ChatViewport.Feedback?
+    var pageScroll: PageViewport.Feedback?
+}
+
+struct ToolParam {
+    let name: String
+    let type: String
+    let description: String
+    var required = true
+}
+
+struct ToolSpec {
+    let name: String
+    let description: String
+    let params: [ToolParam]
+
+    var schema: [String: Any] {
+        var properties: [String: Any] = [:]
+        for p in params { properties[p.name] = ["type": p.type, "description": p.description] }
+        return [
+            "type": "function",
+            "function": [
+                "name": name,
+                "description": description,
+                "parameters": [
+                    "type": "object",
+                    "properties": properties,
+                    "required": params.filter(\.required).map(\.name),
+                ] as [String: Any],
+            ] as [String: Any],
+        ]
+    }
+}
+
+/// The few actions a brain may take on the Mac. It owns the window, snapshot and row bookkeeping,
+/// so a small model only ever deals in app names, label text and row numbers.
+@MainActor
+final class Toolbox {
+    struct Target: Equatable {
+        var pid: Int
+        var windowID: Int?
+        var appName: String
+        var bundleID: String?
+
+        @MainActor var isWhatsApp: Bool {
+            #if DEBUG
+            if bundleID == "io.github.paulomoguerra.fluxgym", Toolbox.onlyApp == bundleID,
+               ProcessInfo.processInfo.environment["FLUX_GYM_CHAT_SCROLL"] == "1" { return true }
+            #endif
+            return ChatViewport.isWhatsApp(bundle: bundleID, app: appName)
+        }
+    }
+
+    struct Row: Equatable {
+        let role: String
+        let label: String
+        var automationID = ""
+    }
+
+    private let cua = CuaDriver()
+    private(set) var target: Target? {
+        didSet {
+            // A row number is meaningful only in the window that produced its token.
+            if oldValue?.pid != target?.pid || (target?.windowID != nil && screenTarget?.windowID != target?.windowID) {
+                clearSnapshot()
+                menuTitles = []
+                writtenMenuNames = [:]
+            }
+        }
+    }
+
+    private func clearSnapshot() {
+        snapshotID = nil
+        rows = [:]
+        scrollRow = nil
+        screen = nil
+        screenTarget = nil
+        screenAt = .distantPast
+        rowsAreFresh = false
+        windowTitle = ""
+        windowTexts = []
+    }
+    private var snapshotID: String?
+    /// The driver session the row numbers belong to. After a reconnect they mean nothing.
+    private var snapshotSession = ""
+    private var rows: [Int: Row] = [:]
+    /// What the user said, to tell what was ordered from what a brain came up with.
+    var request = "" { didSet { rowsAreFresh = false; ledger.reset() } }
+    private var ledger = ActionLedger()
+    /// Whether this turn holds an action that failed or whose result is unknown, with nothing after it that made up for it.
+    /// To be checked before a model's "done" is passed on.
+    var unconfirmedAction: Bool { ledger.unconfirmed }
+
+    func unsupportedClaim(_ reply: String, for request: String) -> Bool {
+        !ledger.acted && Agent.looksLikeAnOrder(request) && Agent.claimsAction(reply)
+    }
+
+    /// What the driver answered to the actions of one tool call. Calls from the bridge may overlap, so each has its own.
+    private final class DeliveryNote { var value = ActionLedger.Delivery() }
+    @TaskLocal private static var delivery: DeliveryNote?
+
+    /// Every call that changes something goes through here; reads do not, as a lost read leaves nothing in doubt.
+    private func act(_ tool: String, _ arguments: [String: Any]) async -> [String: Any] {
+        let reply = await cua.call(tool, arguments)
+        Self.delivery?.value.note(reply)
+        return reply
+    }
+    /// Terra may select a semantic match even if it shares no words with the request.
+    /// The fresh-row check and the safety gate still apply.
+    var modelDecides = false
+    /// Whether the window is still as it was when its rows were numbered. A brain that works by numbers would otherwise press whatever
+    /// has taken that number since.
+    private var rowsAreFresh = false
+    private var windowTitle = ""
+    private var windowTexts: [String] = []
+
+    /// One executed tool call, in the words a recipe is written in.
+    struct Step: Equatable {
+        var app: String?
+        var text: String
+        var ok: Bool
+        /// Pressing, typing, keys and menus change something; find and look only read.
+        var acts: Bool
+    }
+
+    /// Notes and recipes for an app, shown to the brain when it opens that app.
+    var hints: (String) -> String? = { _ in nil }
+    var onStep: (Step) -> Void = { _ in }
+    /// Returns nil when the user declined to start the job.
+    var delegate: (String) async -> String? = { _ in "No on-demand brain is configured." }
+    var onAction: (String) -> Void = { _ in }
+    /// An app was just brought forward; macOS announces it a little later.
+    var onOpen: (NSRunningApplication) -> Void = { _ in }
+
+    static let specs: [ToolSpec] = [
+        .init(name: "open_app", description: "Open or switch to an app by name. Do this before working inside an app.",
+              params: [.init(name: "name", type: "string", description: "App name, e.g. Safari, Calculadora, Notas")]),
+        .init(name: "find", description: "List the controls and text in the current window whose label contains the given text. Returns numbered rows. Empty text lists the main controls.",
+              params: [.init(name: "text", type: "string", description: "Part of a button, field or link label; a|b matches either", required: false)]),
+        .init(name: "press", description: "Press the control at a row number returned by find.",
+              params: [.init(name: "row", type: "integer", description: "Row number from find")]),
+        .init(name: "double_click", description: "Double-click the control at a row number, to open a file or an item in a list.",
+              params: [.init(name: "row", type: "integer", description: "Row number from find")]),
+        .init(name: "right_click", description: "Open the context menu of the control at a row number.",
+              params: [.init(name: "row", type: "integer", description: "Row number from find")]),
+        .init(name: "scroll", description: "Scroll the current window.",
+              params: [.init(name: "direction", type: "string", description: "up or down"),
+                       .init(name: "amount", type: "string", description: "little, normal, lot, or edge for the very top or bottom", required: false)]),
+        .init(name: "type_text", description: "Type text into the focused field, or into the field at a row number from find.",
+              params: [.init(name: "text", type: "string", description: "Text to type"),
+                       .init(name: "row", type: "integer", description: "Row number of the field", required: false)]),
+        .init(name: "press_keys", description: "Press a key or shortcut in the current app, e.g. return, escape, tab, cmd+t, cmd+shift+n.",
+              params: [.init(name: "keys", type: "string", description: "Key or combination joined with +")]),
+        .init(name: "menu", description: "Run a menu bar item of the current app, using the labels as shown on screen.",
+              params: [.init(name: "path", type: "string", description: "Menu path joined with >, e.g. Arquivo > Novo")]),
+        .init(name: "open_url", description: "Open a web address in the browser. For a web search, open a search URL.",
+              params: [.init(name: "url", type: "string", description: "Full http or https URL")]),
+        .init(name: "look", description: "Take a screenshot so you can see the screen. Use when asked what is on screen, or when find shows nothing useful.",
+              params: []),
+        .init(name: "quit_app", description: "Quit an app by name. The app may ask to save open documents.",
+              params: [.init(name: "name", type: "string", description: "App name")]),
+        .init(name: "set_volume", description: "Change the Mac's sound volume. Use up or down when the user gives no number.",
+              params: [.init(name: "level", type: "string", description: "up, down, mute, unmute, or a number from 0 to 100")]),
+    ]
+
+    static let delegateSpec = ToolSpec(
+        name: "delegate",
+        description: "Hand a long or hard job to the bigger on-demand brain: writing code or documents, research, or tasks with many steps.",
+        params: [.init(name: "task", type: "string", description: "The full job, with every detail the user gave")])
+
+    /// The fast brain may also hand a job to the on-demand brain; that brain may not hand it on again.
+    static func schemas(includeDelegate: Bool) -> [[String: Any]] {
+        (specs + (includeDelegate ? [delegateSpec] : [])).map(\.schema)
+    }
+
+    nonisolated private static let failureOpenings = [
+        "Stopped by the user.", "Give ", "Could not", "The window moved", "There is no", "That row", "That is not", "Nothing in", "The menu", "That row is", "Blocked", "The window",
+    ]
+
+    /// Every tool reports failure in one of a few fixed wordings, so a step can be judged from its text.
+    nonisolated static func isFailure(_ text: String) -> Bool {
+        failureOpenings.contains(where: text.hasPrefix) || text.hasSuffix("is not running.")
+    }
+
+    private func describe(_ name: String, _ args: [String: JSONValue]) -> (text: String, acts: Bool)? {
+        func quoted(_ key: String) -> String { "\"\((args[key]?.stringValue ?? "").prefix(80))\"" }
+        switch name {
+        case "open_app": return ("open_app \(args["name"]?.stringValue ?? "")", false)
+        case "find": return ("find \(quoted("text"))", false)
+        case "scroll": return ("scroll \(args["direction"]?.stringValue ?? "down") \(args["amount"]?.stringValue ?? "normal")", false)
+        case "press", "double_click", "right_click":
+            guard let row = args["row"]?.intValue, let label = rows[row]?.label, !label.isEmpty else { return nil }
+            return ("\(name) \"\(label)\"", true)
+        // What was typed is not kept: it changes every time and may be private.
+        case "type_text": return ("type_text with the requested text", true)
+        case "press_keys": return ("press_keys \(args["keys"]?.stringValue ?? "")", true)
+        case "menu": return ("menu \(args["path"]?.stringValue ?? "")", true)
+        case "open_url": return ("open_url \(args["url"]?.stringValue ?? "")", false)
+        case "system": return ("system \(args["what"]?.stringValue ?? "") \(args["how"]?.stringValue ?? "")", false)
+        default: return nil
+        }
+    }
+
+    /// Called at the start of a turn with the app the user was last working in.
+    func aim(at app: NSRunningApplication?) {
+        #if DEBUG
+        // Without the practice app there is nothing to act on; a test never falls back to a real one.
+        let onlyPID = ProcessInfo.processInfo.environment["FLUX_ONLY_PID"].flatMap { pid_t($0) }
+        let app = Self.onlyApp == nil ? app : onlyPID.map { NSRunningApplication(processIdentifier: $0) } ?? NSRunningApplication.runningApplications(withBundleIdentifier: Self.onlyApp!).first
+        #endif
+        guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !app.isTerminated else { target = nil; return }
+        let pid = Int(app.processIdentifier)
+        if target?.pid != pid {
+            target = Target(pid: pid, windowID: nil, appName: app.localizedName ?? "app", bundleID: app.bundleIdentifier)
+            snapshotID = nil
+            rows = [:]
+        } else {
+            target?.windowID = nil
+        }
+    }
+
+    var gateContext: GateContext {
+        GateContext(
+            appName: target?.appName,
+            bundleID: target?.bundleID,
+            title: windowTitle,
+            dialogText: rows.values.contains { ["Sheet", "Dialog", "SystemDialog"].contains($0.role) } ? windowTexts.prefix(6).joined(separator: " ") : "",
+            rowLabel: { [rows] in rows[$0]?.label },
+            rowExists: { [rows] in rows[$0] != nil })
+    }
+
+    /// Looks for a sheet, alert or panel in the current app. Only asked before a bare Return or Space.
+    private func dialogIsOpen() async -> Bool {
+        guard let current = target else { return false }
+        let reply = await cua.call("list_windows", ["pid": current.pid, "session": CuaDriver.session])
+        let visible = (reply["windows"] as? [[String: Any]] ?? []).filter { ($0["is_on_screen"] as? Bool) == true }
+        if visible.contains(where: { ($0["layer"] as? NSNumber)?.intValue == 8 }) { return true }
+        for window in visible {
+            guard let id = (window["window_id"] as? NSNumber)?.intValue else { continue }
+            let state = await cua.call("get_window_state", [
+                "pid": current.pid, "window_id": id, "include_screenshot": false, "max_depth": 2, "max_elements": 30,
+                "session": "\(CuaDriver.session)-gate",
+            ])
+            let tree = state["tree_markdown"] as? String ?? ""
+            if tree.contains("AXSheet") || tree.contains("AXDialog") || tree.contains("AXSystemDialog") { return true }
+        }
+        return false
+    }
+
+    /// Whether this is one of the weighty actions (send, delete, buy, install…), asked for or not.
+    func isWeighty(_ name: String, _ args: [String: JSONValue]) -> Bool {
+        if case .confirm = SafetyGate.assess(tool: name, args: args, context: gateContext) { return true }
+        return false
+    }
+
+    func pressNamed(_ control: Screen.Control) async -> ToolOutcome {
+        guard modelDecides, screen?.controls.contains(control) == true, screenTarget == target,
+              snapshotSession == CuaDriver.session else { return .init(text: "The window has changed.") }
+        rowsAreFresh = true
+        return await execute("press", ["row": .number(Double(control.row))])
+    }
+
+    /// `ordered` means the step comes straight from the user's words, so it is done. Other brains go through the gate.
+    func execute(_ name: String, _ args: [String: JSONValue], ordered: Bool = false) async -> ToolOutcome {
+        let start = Date()
+        let turn = ledger.turn
+        // Named before it runs, because running it clears the rows.
+        let action = ActionLedger.Action(tool: name, args: args, app: ledgerApp, control: args["row"]?.intValue.flatMap { rows[$0] },
+                                         weighty: name != "right_click" && isWeighty(name, args))
+        let step = describe(name, args)
+        var uncertain = false
+        var result: ToolOutcome
+        if !ordered, let action, let refusal = ledger.refusal(of: action) {
+            result = ToolOutcome(text: refusal)
+        } else {
+            let note = DeliveryNote()
+            result = await Self.$delivery.withValue(note) { await perform(name, args, ordered: ordered) }
+            if let action, turn == ledger.turn {
+                let judged = ActionLedger.judge(result, note.value, action: ordered ? nil : action)
+                ledger.record(action, judged, ordered: ordered)
+                uncertain = judged == .uncertain
+                if uncertain, !ordered, action.guarded, !Task.isCancelled, !Self.isFailure(result.text) {
+                    result.text = "Could not verify the effect. Do not repeat it. Check with find or look."
+                }
+            }
+        }
+        let failed = Self.isFailure(result.text)
+        if let step, ledger.turn == turn, !Task.isCancelled {
+            onStep(Step(app: target?.appName, text: step.text, ok: !failed && !uncertain && !result.declined, acts: step.acts))
+        }
+        Diagnostics.record(.tool, Task.isCancelled ? .cancelled : result.declined ? .rejected : uncertain ? .uncertain : failed ? .failed : .ok,
+                           operation: name, code: failed ? Diagnostics.reason(result.text) : "none", since: start)
+        return result
+    }
+
+    private var ledgerApp: String { target.map { $0.bundleID ?? $0.appName } ?? "" }
+
+    /// Text found in the fields of a window may settle whether an uncertain typing landed.
+    private func settle(_ reading: TreeParser.Reading) {
+        ledger.saw(fields: reading.controls.filter { TreeParser.fields.contains($0.role) }.compactMap(\.value), app: ledgerApp)
+    }
+
+    private func perform(_ name: String, _ args: [String:JSONValue], ordered: Bool) async -> ToolOutcome {
+        guard !Task.isCancelled else { return ToolOutcome(text: "Stopped by the user.") }
+        // What is judged and asked about is exactly what is pressed, even if the window is read again in the meantime.
+        let aimed = aim(atRow: args["row"]?.intValue)
+        if let aimed, ["press", "double_click", "right_click", "press_keys"].contains(name),
+           VoiceNote.isRecorder(id: aimed.info.automationID, label: aimed.info.label),
+           !VoiceNote.asksToRecord(request) {
+            return .init(text: "Blocked: this control starts recording. It cannot play a received voice note.")
+        }
+        if target?.isWhatsApp == true, !ordered, name == "press_keys",
+           let keys = args["keys"]?.stringValue, ["space","return"].contains(SafetyGate.parseKeys(keys).key ?? ""),
+           QuickCommand.normal(request).contains(/\b(?:play|ouvir|tocar|audio|reproduz|reproduzir)\b/) {
+            return .init(text: "Blocked: a key could trigger recording. Use the verified voice note control.")
+        }
+        if name == "type_text", args["row"]?.intValue != nil,
+           aimed.map({ TreeParser.fields.contains($0.info.role) }) != true {
+            return ToolOutcome(text: "Could not type: the requested field is no longer available.")
+        }
+        if !ordered {
+            // Controls of the Mac and the user's Shortcuts start only from the user's own words, never from a brain.
+            guard name != "system" else { return ToolOutcome(text: "There is no tool called system.") }
+            var context = gateContext
+            if name == "press_keys" {
+                let combo = SafetyGate.parseKeys(args["keys"]?.stringValue ?? "")
+                let actsAsReturn = combo.modifiers.contains("ctrl") && (combo.key == "m" || combo.key == "j")
+                if combo.key == "return" || combo.key == "space" || actsAsReturn { context.dialogOpen = await dialogIsOpen() }
+            }
+            // The stop key may have been pressed while the dialog check ran. Nothing is asked or done after a stop.
+            guard !Task.isCancelled else { return ToolOutcome(text: "Stopped by the user.") }
+            switch SafetyGate.assess(tool: name, args: args, context: context) {
+            case .block(let reason):
+                return ToolOutcome(text: "Blocked: \(reason)")
+            case .confirm:
+                guard SafetyGate.ordered(request, tool: name, args: args, context: context) else {
+                    return ToolOutcome(text: "Blocked: this action was not requested. Stop here and ask for the missing detail.")
+                }
+            case .safe:
+                break
+            }
+        }
+        guard !Task.isCancelled else { return ToolOutcome(text: "Stopped by the user.") }
+
+        if !ordered, aimed != nil, let refusal = misplaced(name, aimed) { return ToolOutcome(text: refusal) }
+        let outcome = await run(name, args, aimed)
+        rowsAreFresh = name == "find" ? !Self.isFailure(outcome.text) : rowsAreFresh && ["look", "set_volume"].contains(name)
+        return outcome
+    }
+
+    /// Why a row chosen by a brain must not be pressed, or nil. Told to click on "enviar", a small model pressed "Conversas" by an old
+    /// number and said it had sent the message.
+    private func misplaced(_ name: String, _ aimed: Aim?) -> String? {
+        guard let aimed, ["press", "double_click", "right_click", "type_text"].contains(name) else { return nil }
+        guard rowsAreFresh else { return "The window changed since those rows were listed. Call find again and use the new row number." }
+        if modelDecides { return nil }
+        // When the request is made only of simple orders, every press in it has a name.
+        let reading = QuickCommand.read(request) { AppIndex.shared.bundleID(for: $0) }
+        let wanted = reading.commands.compactMap { if case .press(let label) = $0 { label } else { nil } }
+        func words(_ text: String) -> Set<String> { Set(QuickCommand.normal(text).split { !$0.isLetter && !$0.isNumber }.map(String.init)) }
+        // "Clica no vídeo" names a kind of thing, which no label has to repeat.
+        let kinds: Set<String> = ["video", "link", "resultado", "foto", "imagem", "botao", "aba", "item", "opcao", "primeiro", "segundo", "terceiro", "ultimo", "result", "picture", "button", "tab", "first", "second", "last"]
+        guard name == "press", reading.rest.isEmpty, !wanted.isEmpty, wanted.allSatisfy({ words($0).isDisjoint(with: kinds) }), !aimed.info.label.isEmpty, wanted.allSatisfy({ words($0).isDisjoint(with: words(aimed.info.label)) }) else { return nil }
+        return "That row is “\(aimed.info.label.prefix(60))”, and the user asked for “\(wanted.joined(separator: "”, “"))”. Nothing was pressed. Call find with that name; if it is not there, say so."
+    }
+
+    #if DEBUG
+    /// FLUX_ONLY_APP=<bundle id>: tests may touch that app and nothing else on the Mac.
+    static let onlyApp = ProcessInfo.processInfo.environment["FLUX_ONLY_APP"]
+    /// FLUX_SHOW=1 brings the test copy's windows back, for captures.
+    static let hidesItself = onlyApp != nil && ProcessInfo.processInfo.environment["FLUX_SHOW"] == nil
+    private func held(_ name: String, _ what: String) -> ToolOutcome? {
+        guard Self.onlyApp != nil else { return nil }
+        print(String(format: "DID %.3f %@ %@", Date().timeIntervalSince1970, name, what))
+        fflush(stdout)
+        return .init(text: "Done in a test: \(what)")
+    }
+    #endif
+
+    /// A control as it was when the action was decided: its token names the element, not a position.
+    private struct Aim {
+        let token: String
+        let info: Row
+        let windowID: Int?
+        let session: String
+    }
+
+    private func aim(atRow row: Int?) -> Aim? {
+        guard let row, let snapshotID, let info = rows[row] else { return nil }
+        return Aim(token: "\(snapshotID):\(row)", info: info, windowID: target?.windowID, session: snapshotSession)
+    }
+
+    private func run(_ name: String, _ args: [String: JSONValue], _ aimed: Aim?) async -> ToolOutcome {
+        #if DEBUG
+        if ["open_app", "open_url", "quit_app", "set_volume", "delegate", "system", "look"].contains(name),
+           let outcome = held(name, args.sorted { $0.key > $1.key }.compactMap(\.value.stringValue).joined(separator: " ")) { return outcome }
+        #endif
+        switch name {
+        case "open_app": return .init(text: await openApp(args["name"]?.stringValue ?? ""))
+        case "find": return .init(text: await find(args["text"]?.stringValue ?? ""))
+        case "press": return .init(text: await press(aimed))
+        case "double_click": return .init(text: await press(aimed, with: "double_click", done: "Double-clicked"))
+        case "right_click": return .init(text: await press(aimed, with: "right_click", done: "Opened the menu of"))
+        case "scroll":
+            let direction = args["direction"]?.stringValue ?? "down"
+            let amount = args["amount"]?.stringValue ?? "normal"
+            if target?.isWhatsApp != true, ChatViewport.asksForNativeChat(request) {
+                let opened = NSRunningApplication.runningApplications(withBundleIdentifier: "net.whatsapp.WhatsApp")
+                guard opened.count == 1 else { return ChatViewport.Feedback.missing.outcome }
+                aim(at: opened[0])
+                guard target?.isWhatsApp == true else { return ChatViewport.Feedback.missing.outcome }
+            }
+            if let current = target, current.isWhatsApp {
+                guard ["up", "down"].contains(direction) else { return .init(text: "Give up or down.") }
+                return await scrollWhatsApp(down: direction == "down", amount: amount).outcome
+            }
+            if let current = target, SafetyGate.isBrowser(current.appName) {
+                guard ["up", "down"].contains(direction) else { return .init(text: "Give up or down.") }
+                let page = await scrollPage(down: direction == "down", amount: amount)
+                Diagnostics.record(.navigation, page.succeeded ? .ok : .uncertain, operation: direction,
+                                   code: page.succeeded ? "none" : Diagnostics.reason(page.message(pt: true)))
+                return page.outcome
+            }
+            return .init(text: await scroll(direction, amount))
+        case "type_text": return .init(text: await typeText(args["text"]?.stringValue ?? "", into: aimed, replace: args["replace"] == .bool(true)))
+        case "press_keys":
+            if args["row"]?.intValue != nil, aimed == nil { return .init(text: "That row is no longer available.") }
+            return .init(text: await pressKeys(args["keys"]?.stringValue ?? "", into: aimed))
+        case "menu": return .init(text: await menu(args["path"]?.stringValue ?? ""))
+        case "open_url": return .init(text: openURL(args["url"]?.stringValue ?? ""))
+        case "look": return await look()
+        case "quit_app": return .init(text: quitApp(args["name"]?.stringValue ?? ""))
+        case "set_volume": return .init(text: await setVolume(args["level"]?.stringValue ?? ""))
+        case "system":
+            let what = args["what"]?.stringValue ?? "", how = args["how"]?.stringValue ?? ""
+            onAction("\(what.replacingOccurrences(of: "_", with: " ")) \(how)")
+            if what == "screenshot", how.isEmpty { return .init(text: await saveScreenshot()) }
+            let problem = await SystemControl.run(what, how)
+            return .init(text: problem.map { "Could not do it: \($0)." } ?? "Done.")
+        case "delegate":
+            let answer = await delegate(args["task"]?.stringValue ?? "")
+            return .init(text: answer ?? "The user said no. Nothing was done.", declined: answer == nil)
+        default: return .init(text: "There is no tool called \(name).")
+        }
+    }
+
+    // MARK: - Tools
+
+    private func openApp(_ name: String) async -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Give the app name." }
+        onAction("open \(name)")
+
+        var reply = await cua.call("launch_app", ["name": name, "session": CuaDriver.session])
+        if reply["pid"] == nil, let match = await installedApp(matching: name) {
+            reply = await cua.call("launch_app", ["bundle_id": match, "session": CuaDriver.session])
+        }
+        guard let pid = (reply["pid"] as? NSNumber)?.intValue else {
+            return "Could not open \(name): \(reply.failureText ?? "no app with that name")."
+        }
+        // Flux never operates its own window: typing into its command field would let a model give itself orders.
+        guard pid_t(pid) != ProcessInfo.processInfo.processIdentifier else {
+            return "Could not open \(name): that is Flux itself, which you cannot operate."
+        }
+        // The name macOS shows (localized), so one app never ends up with two skill files.
+        let appName = NSRunningApplication(processIdentifier: pid_t(pid))?.localizedName ?? (reply["name"] as? String) ?? name
+        let window = await mainWindow(pid: pid, waitSeconds: 3)
+        target = Target(pid: pid, windowID: window?.id, appName: appName, bundleID: reply["bundle_id"] as? String)
+        snapshotID = nil
+        rows = [:]
+        _ = await cua.call("bring_to_front", ["pid": pid, "session": CuaDriver.session])
+        let notes = hints(appName).map { "\n\($0)" } ?? ""
+        if let window {
+            return "Opened \(appName). Its window is \"\(window.title)\".\(notes)"
+        }
+        return "Opened \(appName). It has no window yet.\(notes)"
+    }
+
+    private func installedApp(matching name: String) async -> String? {
+        let reply = await cua.call("list_apps", [:])
+        guard let apps = reply["apps"] as? [[String: Any]] else { return nil }
+        let wanted = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        let scored: [(String, Int)] = apps.compactMap { app in
+            guard let bundle = app["bundle_id"] as? String else { return nil }
+            let appName = ((app["name"] as? String) ?? "").folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            let path = ((app["launch_path"] as? String) ?? "").folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            if appName == wanted { return (bundle, 0) }
+            if appName.contains(wanted) || path.contains("/\(wanted)") { return (bundle, 1 + appName.count) }
+            if !appName.isEmpty && wanted.contains(appName) { return (bundle, 100) }
+            return nil
+        }
+        return scored.min { $0.1 < $1.1 }?.0
+    }
+
+    private func mainWindow(pid: Int, waitSeconds: Double) async -> (id: Int, title: String)? {
+        let deadline = Date().addingTimeInterval(waitSeconds)
+        repeat {
+            guard !Task.isCancelled else { return nil }
+            let reply = await cua.call("list_windows", ["pid": pid, "session": CuaDriver.session])
+            let windows = (reply["windows"] as? [[String: Any]] ?? []).filter { ($0["layer"] as? NSNumber)?.intValue == 0 }
+            let candidates = Self.contentWindows(windows, browser: SafetyGate.isBrowser(target?.appName ?? windows.first?["app_name"] as? String ?? ""))
+            let best = candidates.max { rank($0) < rank($1) }
+            if let best, let id = (best["window_id"] as? NSNumber)?.intValue {
+                return (id, (best["title"] as? String) ?? "")
+            }
+            guard !Task.isCancelled, Date() < deadline else { return nil }
+            try? await Task.sleep(for: .milliseconds(80))
+        } while Date() < deadline
+        return nil
+    }
+
+    /// Chromium puts its hidden full-screen toolbars above the document as ordinary
+    /// layer-zero windows. Ignore only untitled strips spanning a visible document.
+    nonisolated static func contentWindows(_ windows: [[String: Any]], browser: Bool) -> [[String: Any]] {
+        guard browser, windows.count > 1 else { return windows }
+        func size(_ window: [String: Any], _ name: String) -> Double {
+            ((window["bounds"] as? [String: Any])?[name] as? NSNumber)?.doubleValue ?? 0
+        }
+        let pages = windows.filter { $0["is_on_screen"] as? Bool == true && size($0, "height") >= 300 && size($0, "width") >= 480 }
+        guard !pages.isEmpty else { return windows }
+        return windows.filter { strip in
+            guard (strip["title"] as? String ?? "").isEmpty, size(strip, "height") < 160 else { return true }
+            return !pages.contains { page in
+                abs(size(page, "width") - size(strip, "width")) < 4 &&
+                // The menu strip of a secondary display can have x=0 in WindowServer.
+                (abs(size(page, "x") - size(strip, "x")) < 4 ||
+                    (size(strip, "x") == 0 && size(strip, "height") <= 50)) &&
+                abs(size(page, "y") - size(strip, "y")) < 185
+            }
+        }
+    }
+
+    private func area(_ window: [String: Any]) -> Double {
+        guard let bounds = window["bounds"] as? [String: Any] else { return 0 }
+        return ((bounds["width"] as? NSNumber)?.doubleValue ?? 0) * ((bounds["height"] as? NSNumber)?.doubleValue ?? 0)
+    }
+
+    /// Windows on screen beat hidden ones, then the one nearest the front wins, then the largest.
+    private func rank(_ window: [String: Any]) -> Double {
+        let onScreen = (window["is_on_screen"] as? Bool) == true ? 1e12 : 0
+        let depth = (window["z_index"] as? NSNumber)?.doubleValue ?? 0
+        return onScreen + depth * 1e8 + area(window)
+    }
+
+    /// cua-driver names the window that holds focus when it refuses to type into another one.
+    private func focusedWindow(in reply: [String: Any]) -> Int? {
+        guard let text = reply.failureText, text.contains("holds focus"),
+              let range = text.range(of: #"window_id (\d+) "[^"]*" of the same app holds focus"#, options: .regularExpression) else { return nil }
+        return Int(text[range].split(separator: " ")[1])
+    }
+
+    private func ensureWindow() async -> Target? {
+        guard var current = target else { return nil }
+        if current.windowID == nil {
+            let window = await mainWindow(pid: current.pid, waitSeconds: 1)
+            guard !Task.isCancelled, target == current else { return nil }
+            current.windowID = window?.id
+            target = current
+        }
+        return current.windowID == nil ? nil : current
+    }
+
+    private func find(_ text: String) async -> String {
+        guard let current = await ensureWindow(), let windowID = current.windowID else {
+            return "There is no window to read. Open an app first."
+        }
+        clearSnapshot()
+        var args: [String: Any] = [
+            "pid": current.pid, "window_id": windowID, "include_screenshot": false, "tree_format": "both", "session": CuaDriver.session,
+        ]
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty { args["query"] = query }
+
+        var reply = await cua.call("get_window_state", args)
+        if reply["snapshot_id"] == nil {
+            target?.windowID = nil
+            guard let retried = await ensureWindow(), let newID = retried.windowID else {
+                return "Could not read \(current.appName): \(reply.failureText ?? "its window is gone")."
+            }
+            args["window_id"] = newID
+            reply = await cua.call("get_window_state", args)
+        }
+        guard let snapshot = reply["snapshot_id"] as? String else {
+            return "Could not read \(current.appName): \(reply.failureText ?? "no readable controls"). Try look."
+        }
+        let parsed = TreeParser.parse(reply["tree_markdown"] as? String ?? "", elements: reply["elements"] as? [[String: Any]] ?? [])
+        settle(parsed)
+        snapshotID = snapshot
+        snapshotSession = CuaDriver.session
+        rows = parsed.rows
+        let title = (reply["window_title"] as? String) ?? ""
+        windowTitle = title
+        windowTexts = parsed.texts
+        if parsed.lines.isEmpty {
+            return query.isEmpty
+                ? "The window \"\(title)\" of \(current.appName) shows no readable controls. Try look."
+                : "Nothing in \(current.appName) matches \"\(query)\". Try another word, or look."
+        }
+        let limit = 40
+        var body = parsed.lines.prefix(limit).joined(separator: "\n")
+        if parsed.lines.count > limit { body += "\n… \(parsed.lines.count - limit) more rows. Narrow the text." }
+        return "Window \"\(title)\" of \(current.appName):\n\(body)"
+    }
+
+    /// A voice note gets exactly one targeted AX press. Never fall back to coordinates, text
+    /// search, a different window, the media key or a second press after an uncertain outcome.
+    func playVoiceNote(_ note: VoiceNote, window: Target, chat: String) async throws -> Bool {
+        guard let fresh = await read(), target == window, fresh.chatName == chat,
+              !fresh.controls.contains(where: VoiceNote.pauseControl),
+              fresh.voiceNotes.filter({ $0.label == note.label }).count == 1,
+              let current = fresh.voiceNotes.first(where: { $0.label == note.label && $0.own == note.own }),
+              let aim = aim(atRow: current.row), aim.info.automationID == "WAMessageBubbleTableViewCell",
+              aim.info.label == current.label, aim.windowID == window.windowID,
+              aim.session == CuaDriver.session else {
+            throw TurnProblem(text: "O áudio ou a conversa mudou. Não apertei nada.")
+        }
+        try Task.checkCancellation()
+        onAction("play audio")
+        let response = await cua.call("click", ["element_token": aim.token, "session": aim.session, "post_action_wait": "none"])
+        screenAt = .distantPast
+        onStep(Step(app: window.appName, text: "play_voice_note", ok: response.failureText == nil, acts: true))
+        if response.failureText != nil { throw TurnProblem(text: "O WhatsApp não confirmou o toque no áudio. Não repeti o clique.") }
+        for delay in [80, 170, 320] {
+            try await Task.sleep(for: .milliseconds(delay))
+            guard let state = await read(), target == window, state.chatName == chat else { return false }
+            if !note.confirmed(by: fresh) && note.confirmed(by: state) { return true }
+        }
+        return false
+    }
+
+    private func press(_ aimed: Aim?, with tool: String = "click", done: String = "Pressed") async -> String {
+        guard let aimed else { return "That row is not in the last find result. Call find first." }
+        let token = aimed.token, info = aimed.info
+        let name = info.label.isEmpty ? "a control with no name" : "\"\(info.label)\""
+        onAction("press \(info.label.isEmpty ? "a control" : info.label)")
+        let singleAttempt = T3Composer.isT3(target?.bundleID) && T3Composer.Action(info.label) != nil
+        var reply = await act(tool, ["element_token": token, "session": aimed.session, "post_action_wait": "none"])
+        if singleAttempt {
+            screenAt = .distantPast
+            // An expired row is never rebound by label alone for a send. The caller
+            // checks this exact composer again even if the driver lost its reply.
+            if reply.failureText != nil && !reply.mayHaveHappened { return "Could not press the T3 Code send button." }
+            return "Pressed the T3 Code button. Check the draft."
+        }
+        if reply.failureText != nil, reply.wantsForeground, let windowID = aimed.windowID {
+            reply = await act(tool, [
+                "element_token": token, "window_id": windowID, "delivery_mode": "foreground", "session": aimed.session,
+            ])
+        }
+        // Web pages draw their own menus, and the driver will not press a button that says it opens one. Clicking where it is works,
+        // and the window stays where it was.
+        if reply["code"] as? String == "select_menu_would_raise_window", let place = await place(of: aimed) {
+            reply = await act("click", place.merging(["session": CuaDriver.session, "post_action_wait": "none"]) { $1 })
+        }
+        screenAt = .distantPast
+        // The driver was restarted since the window was read. Nothing was pressed, so the same control is found again and pressed.
+        if reply["flux_stale"] != nil {
+            _ = await read()
+            let same = rows.filter { $0.value == info }.map(\.key)
+            if same.count == 1, let again = aim(atRow: same[0]) {
+                reply = await act(tool, ["element_token": again.token, "session": again.session, "post_action_wait": "none"])
+            }
+        }
+        if let failure = reply.failureText { return "Could not press it: \(failure.prefix(200))." }
+        return "\(done) \(name)."
+    }
+
+    /// Where a control is now, in the pixels of a picture of its window, which is how the driver takes a place.
+    private func place(of aimed: Aim) async -> [String: Any]? {
+        // The page may have moved since it was read, so the same control is looked up again.
+        let before = screen?.controls.first { $0.label == aimed.info.label && $0.role == aimed.info.role }?.frame
+        guard let now = await read(), target?.windowID == aimed.windowID else { return nil }
+        let same = now.controls.filter { $0.label == aimed.info.label && $0.role == aimed.info.role && $0.frame != nil }
+        guard let frame = (same.count == 1 ? same.first : same.first { $0.frame == before })?.frame,
+              let picture = await picture(), picture.windowID == aimed.windowID, picture.window.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return nil }
+        return ["pid": picture.pid, "window_id": picture.windowID,
+                "x": (frame.midX - picture.window.minX) / picture.window.width * picture.pixels.width, "y": (frame.midY - picture.window.minY) / picture.window.height * picture.pixels.height]
+    }
+
+    /// A browser sometimes accepts an accessibility press without granting the
+    /// user activation required for full screen. Rebind the control before the real click.
+    func clickPlayerButton(_ button: Screen.Control) async -> Bool {
+        guard let original = target, let aimed = aim(atRow: button.row),
+              let place = await place(of: aimed), target == original, let screen,
+              VideoFullscreen.state(screen) == .normal, !Task.isCancelled else { return false }
+        let result = await cua.call("click", place.merging([
+            "session": CuaDriver.session, "delivery_mode": "foreground", "post_action_wait": "none"
+        ]) { $1 })
+        screenAt = .distantPast
+        return result.failureText == nil
+    }
+
+    /// Always start from a fresh, window-scoped token. WhatsApp reuses the same window
+    /// for different chats, and a snapshot taken before the voice command may be stale.
+    private func scrollWhatsApp(down: Bool, amount: String) async -> ChatViewport.Feedback {
+        guard let current = await ensureWindow(), let windowID = current.windowID else { return .missing }
+        let pane = ChatViewport.Pane(request: request)
+        let edge = amount == "edge"
+        let direction = down ? "down" : "up"
+        clearSnapshot()
+        defer { clearSnapshot() }
+        func capture() async -> (view: ChatViewport, snapshot: String, session: String)? {
+            guard !Task.isCancelled, target == current else { return nil }
+            let reply = await cua.call("get_window_state", [
+                "pid": current.pid, "window_id": windowID, "include_screenshot": false,
+                "tree_format": "elements", "max_elements": 900, "timeout_ms": 1200, "session": CuaDriver.session
+            ], timeout: 3)
+            guard !Task.isCancelled, target == current, reply.failureText == nil, reply["truncated"] as? Bool != true,
+                  let id = reply["snapshot_id"] as? String, let elements = reply["elements"] as? [[String:Any]],
+                  let view = ChatViewport(elements: elements, pane: pane) else { return nil }
+            return (view, id, CuaDriver.session)
+        }
+
+        guard var before = await capture() else { return .missing }
+        guard before.view.matchesRecipient(in: request) else { return .wrongChat }
+        onAction("scroll \(direction)")
+        var moved = false
+        for _ in 0..<(edge ? 8 : 1) {
+            guard !Task.isCancelled, target == current else { return .changed }
+            let jump = edge && down ? before.view.jumpToLatest : nil
+            let token = "\(before.snapshot):\(jump ?? before.view.row)"
+            var args: [String: Any] = ["element_token": token, "session": before.session, "post_action_wait": "none"]
+            if jump == nil {
+                args["amount"] = amount == "little" ? 4 : amount == "lot" || edge ? 30 : 14
+                args["direction"] = direction
+            }
+            let response = await cua.call(jump == nil ? "scroll" : "click", args, timeout: 4)
+            if response.failureText != nil, !response.mayHaveHappened { return .unverified }
+
+            var observed: ChatViewport.Movement = .unknown
+            // The wheel call returns after its events. A jump may continue animating.
+            let delays = jump == nil ? [35, 100, 160] : [45, 110, 240, 350]
+            for delay in delays {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .changed }
+                guard let after = await capture() else { return .unverified }
+                observed = before.view.movement(to: after.view, down: down)
+                switch observed {
+                case .changedChat: return .changed
+                case .opposite: return .unverified
+                case .unknown, .stationary: continue
+                case .requested:
+                    if !edge { return .moved(pane, down: down) }
+                    moved = true
+                    if down, before.view.jumpToLatest != nil, after.view.jumpToLatest == nil { return .latest }
+                    if jump != nil { continue } // Wait for the jump to finish. Never click twice.
+                    before = after
+                }
+                break
+            }
+            if jump != nil || observed != .requested {
+                if moved { return .partial }
+                return observed == .stationary ? .unchanged(pane, down: down) : .unverified
+            }
+        }
+        return .partial
+    }
+
+    /// Page navigation can replace the entire document without changing the window ID.
+    /// Read a new page token before each scroll and never reuse a pre-navigation snapshot.
+    private func scrollPage(down: Bool, amount: String) async -> PageViewport.Feedback {
+        guard let window = await ensureWindow(), let id = window.windowID else { return .unavailable }
+        let direction = down ? "down" : "up"
+        clearSnapshot()
+        defer { clearSnapshot() }
+        typealias View = (page: PageViewport, token: String, session: String)
+        func capture() async -> (view: View?, rendered: Bool) {
+            guard !Task.isCancelled, target == window else { return (nil, false) }
+            let response = await cua.call("get_window_state", [
+                "pid":window.pid, "window_id":id, "include_screenshot":false, "session":CuaDriver.session,
+                "tree_format":"elements", "max_elements":1400, "timeout_ms":1500
+            ], timeout: 3)
+            guard !Task.isCancelled, target == window, response.failureText == nil,
+                  let snapshot = response["snapshot_id"] as? String,
+                  let elements = response["elements"] as? [[String:Any]] else { return (nil, false) }
+            guard let viewport = PageViewport(elements: elements, title: response["window_title"] as? String ?? "") else {
+                let rendered = elements.contains { $0["role"] as? String == "AXWindow" }
+                    && !elements.contains { ["AXSheet","AXDialog","AXSystemDialog","AXWebArea","AXMenu"].contains($0["role"] as? String ?? "") }
+                return (nil, rendered)
+            }
+            return ((viewport, "\(snapshot):\(viewport.row)", CuaDriver.session), false)
+        }
+
+        var first = await capture()
+        for delay in [90, 220] where first.view == nil {
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .uncertain }
+            first = await capture()
+        }
+        guard var before = first.view else {
+            guard first.rendered else { return .unavailable }
+            Diagnostics.record(.navigation, .retry, operation: "rendered", code: "no_document")
+            return await scrollRenderedPage(window, down: down, amount: amount)
+        }
+        onAction("scroll \(direction)")
+        let edge = amount == "edge"
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(window.pid)
+        for attempt in 0..<2 {
+            guard !Task.isCancelled, target == window, before.session == CuaDriver.session else { return .changed }
+            var args: [String: Any] = ["session":before.session, "post_action_wait":"none"]
+            let tool: String
+            if edge || attempt == 1 {
+                // Page keys must never go to the address bar or an editor.
+                guard !before.page.editing, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(window.pid),
+                      await mainWindow(pid: window.pid, waitSeconds: 0)?.id == id,
+                      target == window, !Task.isCancelled else { return .uncertain }
+                args["pid"] = window.pid
+                args["window_id"] = id
+                args["delivery_mode"] = "foreground"
+                if edge {
+                    tool = "press_key"
+                    args["key"] = down ? "end" : "home"
+                } else {
+                    tool = "scroll"
+                    args["by"] = amount == "little" ? "line" : "page"
+                    args["amount"] = amount == "little" ? 4 : amount == "lot" ? 3 : 1
+                    args["direction"] = direction
+                }
+            } else {
+                tool = "scroll"
+                args["element_token"] = before.token
+                args["direction"] = direction
+                args["amount"] = amount == "little" ? 4 : amount == "lot" ? 40 : 14
+                if front { args["delivery_mode"] = "foreground" }
+            }
+            Diagnostics.record(.navigation, attempt == 0 ? .started : .retry, operation: edge || attempt == 1 ? "page_key" : "web_area", code: direction)
+            let result = await cua.call(tool, args, timeout: 5)
+            var observation: PageViewport.Movement = .unknown
+            var latest: View?
+            var stationary = 0
+            for delay in [60, 110, 190, 260] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .uncertain }
+                guard let after = await capture().view else { stationary = 0; continue }
+                latest = after
+                observation = before.page.movement(to: after.page, down: down)
+                Trace.mark("page scroll \(attempt): \(observation), foreground=\(front)")
+                switch observation {
+                case .requested: return .moved(down: down)
+                case .changed, .opposite: return .changed
+                case .stationary: stationary += 1
+                case .unknown: stationary = 0
+                }
+            }
+            // Cua reports "unverifiable" for ordinary Chromium scrolls. Only fresh,
+            // matching observations of a stationary page can settle that uncertainty.
+            guard observation == .stationary, stationary >= 2, let latest,
+                  !result.deliveryLost else { return .uncertain }
+            if attempt == 1 || edge || !front { return result.failureText == nil ? .stationary(down: down) : .refused }
+            // A refusal or a stationary page can follow back/forward navigation in Chromium.
+            // Only a verified stationary document gets one independent page-key attempt.
+            before = latest
+        }
+        return .uncertain
+    }
+
+    private func scrollRenderedPage(_ window: Target, down: Bool, amount: String) async -> PageViewport.Feedback {
+        guard let id = window.windowID, target == window,
+              let initial = await mainWindow(pid: window.pid, waitSeconds: 0), initial.id == id,
+              let before = await picture(), before.windowID == id, before.window.height > 310,
+              let baseline = PageMotion(png: before.data), !Task.isCancelled, target == window else { return .unavailable }
+        let direction = down ? "down" : "up"
+        onAction("scroll \(direction)")
+        let args: [String: Any] = ["pid":window.pid, "window_id":id, "direction":direction,
+            "x":before.pixels.width * 0.52, "y":before.pixels.height * 0.60, "session":CuaDriver.session,
+            "delivery_mode":"foreground", "amount":amount == "little" ? 4 : amount == "normal" || amount.isEmpty ? 14 : 40,
+            "post_action_wait":"none"]
+        let reply = await cua.call("scroll", args, timeout: 4)
+        if reply.failureText != nil, !reply.mayHaveHappened { return .refused }
+        for delay in [80, 220, 360] {
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .uncertain }
+            guard target == window, let check = await mainWindow(pid: window.pid, waitSeconds: 0),
+                  check == initial, let now = await picture(), now.windowID == id, now.window == before.window,
+                  let page = PageMotion(png: now.data) else { return .changed }
+            if baseline.moved(to: page, down: down) { return .moved(down: down) }
+        }
+        return .uncertain
+    }
+
+    private func scroll(_ direction: String, _ amount: String) async -> String {
+        guard ["up", "down"].contains(direction) else { return "Give up or down." }
+        guard await ensureWindow() != nil else { return "There is no window to scroll. Open an app first." }
+        onAction("scroll \(direction)")
+        if amount != "edge" {
+            clearSnapshot()
+            _ = await read()
+        }
+        defer { clearSnapshot() }
+        // A following click must see the page after the scroll.
+        screenAt = .distantPast
+        guard let current = target, let windowID = current.windowID else { return "There is no window to scroll." }
+        if amount == "edge" {
+            // Home and End only move the view. Command-arrow would open the selected item in Finder.
+            let reply = await act("press_key", ["pid": current.pid, "window_id": windowID, "key": direction == "up" ? "home" : "end", "session": CuaDriver.session, "post_action_wait": "none"])
+            if let failure = reply.failureText { return "Could not scroll: \(failure.prefix(200))." }
+            return "Scrolled to the \(direction == "up" ? "top" : "bottom")."
+        }
+        var args: [String: Any] = ["direction": direction, "session": CuaDriver.session, "post_action_wait": "none"]
+        if let snapshotID, let scrollRow {
+            args["session"] = snapshotSession
+            args["element_token"] = "\(snapshotID):\(scrollRow)"
+            args["amount"] = amount == "little" ? 4 : amount == "lot" ? 40 : 14
+        } else {
+            args["pid"] = current.pid
+            args["window_id"] = windowID
+            args["by"] = "page"
+            args["amount"] = amount == "lot" ? 3 : 1
+        }
+        let reply = await act("scroll", args)
+        if let failure = reply.failureText { return "Could not scroll: \(failure.prefix(200))." }
+        return "Scrolled \(direction)."
+    }
+
+    // MARK: - Reading the window ahead of time
+
+    private(set) var screen: Screen?
+    private var screenAt = Date.distantPast
+    private var screenTarget: Target?
+    private var scrollRow: Int?
+    private var prefetching: Task<Void, Never>?
+
+    /// Starts reading the window in front while the user is still talking, so the controls are at hand when the words end.
+    /// Only reads; nothing on the Mac changes.
+    func prefetch(_ app: NSRunningApplication?) {
+        guard prefetching == nil else { return }
+        aim(at: app)
+        prefetching = Task {
+            _ = await read()
+            prefetching = nil
+        }
+    }
+
+    /// The controls and text of the current window, read now or within the last `maxAge` seconds.
+    func read(maxAge: TimeInterval = 0) async -> Screen? {
+        if maxAge > 0, let prefetching { await prefetching.value }
+        // The app may have brought another of its windows forward since the last time.
+        guard !Task.isCancelled, let pid = target?.pid else { return nil }
+        let front = await mainWindow(pid: pid, waitSeconds: 0)
+        guard !Task.isCancelled, target?.pid == pid else { return nil }
+        target?.windowID = front?.id
+        if let screen, snapshotID != nil, screenTarget == target, snapshotSession == CuaDriver.session, Date().timeIntervalSince(screenAt) < maxAge { return screen }
+        guard let current = await ensureWindow(), let windowID = current.windowID else { return nil }
+        let args: [String: Any] = ["pid": current.pid, "window_id": windowID, "include_screenshot": false, "max_elements": T3Composer.isT3(current.bundleID) ? 3200 : 900, "timeout_ms": 1500, "tree_format": "both", "session": CuaDriver.session]
+        var reply = await cua.call("get_window_state", args)
+        guard !Task.isCancelled, target == current else { return nil }
+        if reply["snapshot_id"] == nil {
+            target?.windowID = nil
+            guard let retried = await ensureWindow(), let newID = retried.windowID else { return nil }
+            reply = await cua.call("get_window_state", args.merging(["window_id": newID]) { $1 })
+            guard !Task.isCancelled, target == retried else { return nil }
+        }
+        guard let snapshot = reply["snapshot_id"] as? String else { clearSnapshot(); return nil }
+        let parsed = TreeParser.parse(reply["tree_markdown"] as? String ?? "", elements: reply["elements"] as? [[String: Any]] ?? [])
+        settle(parsed)
+        snapshotID = snapshot
+        snapshotSession = CuaDriver.session
+        rows = parsed.rows
+        scrollRow = parsed.scrollRow
+        menuTitles = parsed.menus
+        for element in reply["elements"] as? [[String: Any]] ?? [] where element["role"] as? String == "AXMenuBarItem" {
+            guard let written = element["title"] as? String else { continue }
+            if TreeParser.visible(written) != written { writtenMenuNames[TreeParser.visible(written)] = written }
+        }
+        windowTitle = (reply["window_title"] as? String) ?? ""
+        windowTexts = parsed.texts
+        var values: [Int: String] = [:]
+        var selected: [Int] = []
+        var frames: [Int: CGRect] = [:]
+        for element in reply["elements"] as? [[String: Any]] ?? [] {
+            guard let index = (element["element_index"] as? NSNumber)?.intValue else { continue }
+            if element["selected"] as? Bool == true { selected.append(index) }
+            if element["role"] as? String == "AXCheckBox" { values[index] = element["value"] as? String }
+            guard let frame = Self.rect(element["frame"]), frame.width > 1, frame.height > 1 else { continue }
+            frames[index] = frame
+        }
+        let controls = parsed.controls.map { control in
+            var placed = control
+            placed.frame = frames[control.row]
+            placed.isOn = values[control.row].map { $0 == "1" }
+            return placed
+        }
+        var documentID: Int?
+        if T3Composer.isT3(current.bundleID), let elements = reply["elements"] as? [[String: Any]],
+           let url = elements.first(where: { $0["role"] as? String == "AXWebArea" })?["url"] as? String, !url.isEmpty {
+            documentID = url.hashValue
+        }
+        let seen = Screen(app: current.appName, title: (reply["window_title"] as? String) ?? "", documentID: documentID, controls: controls, texts: parsed.texts, selected: selected, headings: parsed.headings, voiceNotes: VoiceNote.read(reply["elements"] as? [[String: Any]] ?? []))
+        screen = seen
+        screenTarget = target
+        screenAt = Date()
+        return seen
+    }
+
+    // MARK: - Menus
+
+    /// The titles in the menu bar, read with the window. What is inside a menu cannot be read without opening it on screen, so Flux
+    /// never looks: a menu opens only when an order goes through it.
+    private(set) var menuTitles: [String] = []
+    /// Menu names as the app writes them, by the name a person sees. An invisible mark in the name is enough for the driver not to find it.
+    private var writtenMenuNames: [String: String] = [:]
+
+    func row(role: String, named name: String) -> Int? { rows.first { $0.value.role == role && $0.value.label == name }?.key }
+
+    /// Runs a menu item given the names each level may have, one language after the other. The names in the same place belong together,
+    /// and when an item is called something else the driver's answer lists what is there.
+    func runMenu(_ path: [[String]]) async -> (problem: String?, item: String) {
+        guard let current = await ensureWindow(), let windowID = current.windowID, path.count > 1 else { return ("There is no app to run a menu in.", "") }
+        if menuTitles.isEmpty { _ = await read() }
+        guard let language = path[0].firstIndex(where: { name in menuTitles.contains { SkillStep.fits($0, name) } }),
+              let top = menuTitles.first(where: { SkillStep.fits($0, path[0][language]) }) else { return ("There is no menu called \(path[0][0]).", "") }
+        var names = [top] + path.dropFirst().map { $0[min(language, $0.count - 1)] }
+        onAction("menu \(names.joined(separator: " › "))")
+        for attempt in 0..<2 {
+            let reply = await act("invoke_menu", ["pid": current.pid, "window_id": windowID, "path": names.map { writtenMenuNames[$0] ?? $0 }, "session": CuaDriver.session])
+            guard let failure = reply.failureText else {
+                target?.windowID = nil
+                screenAt = .distantPast
+                return (nil, names.last!)
+            }
+            guard attempt == 0, !reply.mayHaveHappened, let list = failure.range(of: "Items there: "),
+                  let missing = failure.firstMatch(of: /segment (\d+)/).flatMap({ Int($0.1) }), names.indices.contains(missing), path.indices.contains(missing) else { return (failure, "") }
+            let there = failure[list.upperBound...].matches(of: /"((?:[^"\\]|\\.)*)"/).map { String($0.1) }
+            guard let written = there.first(where: { item in path[missing].contains { SkillStep.fits(TreeParser.visible(item), $0) } }) else { return (failure, "") }
+            let name = TreeParser.visible(written)
+            writtenMenuNames[name] = written
+            names[missing] = name
+        }
+        return ("The menu did not run.", "")
+    }
+
+    private static func rect(_ value: Any?) -> CGRect? {
+        guard let box = value as? [String: Any], let x = (box["x"] as? NSNumber)?.doubleValue, let y = (box["y"] as? NSNumber)?.doubleValue,
+              let w = ((box["w"] ?? box["width"]) as? NSNumber)?.doubleValue, let h = ((box["h"] ?? box["height"]) as? NSNumber)?.doubleValue else { return nil }
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    /// A picture of the current window and where the window is. Kept in memory only; the file is removed at once.
+    struct Picture {
+        let data: Data
+        let pixels: CGSize
+        let window: CGRect
+        fileprivate let pid: Int
+        fileprivate let windowID: Int
+    }
+
+    func picture() async -> Picture? {
+        guard let current = await ensureWindow(), let windowID = current.windowID else { return nil }
+        Self.removeOldPictures()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("flux-eyes-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let reply = await cua.call("get_window_state", ["pid": current.pid, "window_id": windowID, "include_accessibility_tree": false,
+                                                        "screenshot_out_file": file.path, "session": CuaDriver.session])
+        guard let data = try? Data(contentsOf: file), !data.isEmpty, let window = Self.rect(reply["window_bounds"]),
+              let width = (reply["screenshot_width"] as? NSNumber)?.doubleValue, let height = (reply["screenshot_height"] as? NSNumber)?.doubleValue else { return nil }
+        return Picture(data: data, pixels: CGSize(width: width, height: height), window: window, pid: current.pid, windowID: windowID)
+    }
+
+    /// The driver may finish writing a picture after a stop already cleaned up, so the next one clears what is left.
+    private static func removeOldPictures() {
+        let folder = FileManager.default.temporaryDirectory
+        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        where file.lastPathComponent.hasPrefix("flux-eyes-") || file.lastPathComponent.hasPrefix("flux-look-") {
+            let written = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if Date().timeIntervalSince(written) > 30 { try? FileManager.default.removeItem(at: file) }
+        }
+    }
+
+    /// Presses a place found on a picture. The place is ringed for a moment first, so it is clear what was pressed.
+    func press(at place: CGPoint, of picture: Picture, called name: String) async -> ToolOutcome {
+        guard let location = ClickStability.Location(normalized: place, pixels: picture.pixels, window: picture.window) else {
+            return .init(text: "Could not locate that point inside the window.")
+        }
+        if target?.isWhatsApp == true && !VoiceNote.asksToRecord(request) {
+            guard let state = await read() else { return .init(text: "Blocked: unable to exclude the recorder from a coordinate click.") }
+            let recorders = state.controls.filter { VoiceNote.isRecorder(id: $0.automationID, label: $0.label) }
+            guard !recorders.isEmpty, recorders.allSatisfy({ control in
+                guard let frame = control.frame else { return false }
+                return !frame.insetBy(dx: -12, dy: -12).contains(location.screen)
+            }) else { return .init(text: "Blocked: recording control.") }
+        }
+        let spot = location.screen
+        // Another window may have come forward, or this one moved; the place would then be something else.
+        guard let front = await mainWindow(pid: picture.pid, waitSeconds: 0), front.id == picture.windowID,
+              let now = await self.picture(), now.windowID == picture.windowID, now.window == picture.window, now.pixels == picture.pixels else {
+            return .init(text: "The window moved, so nothing was clicked.")
+        }
+        let stable = await Task.detached(priority: .userInitiated) {
+            ClickStability.matches(before: picture.data, after: now.data, point: location.pixel)
+        }.value
+        guard stable, !Task.isCancelled, target?.pid == picture.pid, target?.windowID == picture.windowID else {
+            return .init(text: "The window changed at the target. Nothing was clicked.")
+        }
+        Drawing.shared.show([Mark(frame: CGRect(x: spot.x - 18, y: spot.y - 18, width: 36, height: 36), label: name)], for: 1.2)
+        onAction("press \(name)")
+        let reply = await cua.call("click", ["pid": picture.pid, "window_id": picture.windowID, "x": location.pixel.x, "y": location.pixel.y,
+                                             "session": CuaDriver.session, "post_action_wait": "none"])
+        screenAt = .distantPast
+        if let failure = reply.failureText { return .init(text: "Could not press it: \(failure.prefix(200)).") }
+        return .init(text: "Pressed \(name).")
+    }
+
+    /// Puts the app being used in front. Some apps take keys only there: typed in the background, they never reach WhatsApp's search.
+    func comeForward() async {
+        guard let pid = target?.pid, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid_t(pid) else { return }
+        _ = await cua.call("bring_to_front", ["pid": pid, "session": CuaDriver.session])
+        try? await Task.sleep(for: .milliseconds(250))
+    }
+
+    /// Opens or brings forward an app known by its bundle identifier, without waiting for its window.
+    func open(bundleID: String, named name: String) async -> ToolOutcome {
+        guard !Task.isCancelled else { return .init(text: "Stopped by the user.") }
+        #if DEBUG
+        if bundleID.lowercased() != Self.onlyApp?.lowercased(), let outcome = held("open", bundleID) { return outcome }
+        #endif
+        guard bundleID != Bundle.main.bundleIdentifier, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return .init(text: "Could not open \(name).")
+        }
+        onAction("open \(name)")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        guard let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration) else {
+            return .init(text: "Could not open \(name).")
+        }
+        onOpen(app)
+        let shown = app.localizedName ?? name
+        target = Target(pid: Int(app.processIdentifier), windowID: nil, appName: shown, bundleID: bundleID)
+        clearSnapshot()
+        onStep(Step(app: shown, text: "open_app \(shown)", ok: true, acts: false))
+        return .init(text: "Opened \(shown).")
+    }
+
+    /// The app just opened may need a moment before its window can be read.
+    func waitForWindow(_ seconds: Double = 3) async {
+        guard let current = target, current.windowID == nil else { return }
+        let window = await mainWindow(pid: current.pid, waitSeconds: seconds)
+        guard !Task.isCancelled, target == current else { return }
+        target?.windowID = window?.id
+    }
+
+    private func typeText(_ text: String, into aimed: Aim?, replace: Bool = false) async -> String {
+        guard let current = await ensureWindow(), let windowID = current.windowID else {
+            return "There is no window to type into. Open an app first."
+        }
+        guard !text.isEmpty else { return "Give the text to type." }
+        if let aimed, aimed.windowID != windowID { return "The window changed before typing." }
+        onAction("type \"\(text.prefix(40))\"")
+        var args: [String: Any] = ["pid": current.pid, "window_id": windowID, "text": text, "session": CuaDriver.session, "post_action_wait": "none"]
+        screenAt = .distantPast
+        if let aimed, TreeParser.fields.contains(aimed.info.role) {
+            args["element_token"] = aimed.token
+            args["session"] = aimed.session
+            args["window_id"] = aimed.windowID ?? windowID
+        }
+        if replace, let token = args["element_token"] {
+            let reply = await act("set_value", ["element_token": token, "value": text, "session": args["session"] ?? CuaDriver.session])
+            if let failure = reply.failureText { return "Could not type: \(failure.prefix(200))." }
+            return "Typed the text."
+        }
+        // The driver finishes whatever it was given, even after a stop. Short pieces let a stop take effect within a second.
+        // Keep a targeted composition on one element token. A later chunk sent to the
+        // ambient caret could otherwise end up in a different conversation.
+        let pieces = aimed == nil ? Self.pieces(of: text) : [text]
+        args["text"] = pieces[0]
+        var reply = await act("type_text", args)
+        if reply.failureText != nil, !reply.mayHaveHappened {
+            args["delivery_mode"] = "foreground"
+            reply = await act("type_text", args)
+        }
+        if aimed == nil, !reply.mayHaveHappened, let focused = focusedWindow(in: reply) {
+            target?.windowID = focused
+            args["window_id"] = focused
+            args["element_token"] = nil
+            args["session"] = CuaDriver.session
+            reply = await act("type_text", args)
+        }
+        if let failure = reply.failureText { return "Could not type: \(failure.prefix(200))." }
+        // The rest follows the caret, in the field the first piece left focused.
+        args["element_token"] = nil
+        for piece in pieces.dropFirst() {
+            guard !Task.isCancelled else { return "Stopped by the user." }
+            args["text"] = piece
+            reply = await act("type_text", args)
+            if let failure = reply.failureText { return "Could not type all of it: \(failure.prefix(200))." }
+        }
+        return "Typed the text."
+    }
+
+    /// Cuts at spaces, so no word is split between two calls.
+    static func pieces(of text: String, length: Int = 40) -> [String] {
+        var out: [String] = []
+        var piece = ""
+        for letter in text {
+            if letter == " ", piece.count >= length {
+                out.append(piece)
+                piece = ""
+            }
+            piece.append(letter)
+        }
+        out.append(piece)
+        return out
+    }
+
+    /// A read-only check for browser Back/Forward. Keep only a temporary fingerprint.
+    private func pageLocation(_ window: Target) async -> PageLocation? {
+        guard !Task.isCancelled, let id = window.windowID, target == window else { return nil }
+        let state = await cua.call("get_window_state", [
+            "pid": window.pid, "window_id": id, "include_screenshot": false, "session": CuaDriver.session,
+            "tree_format": "elements", "max_elements": 650, "timeout_ms": 1000
+        ], timeout: 2)
+        guard target == window, (state["window_id"] as? NSNumber)?.intValue == id,
+              (state["pid"] as? NSNumber)?.intValue == window.pid,
+              let nodes = state["elements"] as? [[String:Any]],
+              !nodes.contains(where: { ["AXSheet","AXDialog","AXMenu"].contains($0["role"] as? String ?? "") }) else { return nil }
+        let page = nodes.first { $0["role"] as? String == "AXWebArea" }
+        return PageLocation(window: id, title: state["window_title"] as? String ?? page?["title"] as? String ?? "",
+                            address: page?["url"] as? String ?? page?["document"] as? String)
+    }
+
+    private func pressKeys(_ keys: String, into aimed: Aim? = nil) async -> String {
+        guard let current = await ensureWindow(), let windowID = current.windowID else {
+            return "There is no window to send keys to. Open an app first."
+        }
+        // The same reading the gate used, so what is pressed is exactly what was judged.
+        let combo = SafetyGate.parseKeys(keys)
+        let mods = combo.modifiers
+        guard let key = combo.key else {
+            return "Give one key besides the modifiers, e.g. cmd+t or return."
+        }
+        onAction("keys \(keys)")
+        var base: [String: Any] = ["pid": current.pid, "window_id": windowID, "session": CuaDriver.session, "post_action_wait": "none"]
+        if let aimed {
+            guard mods.isEmpty, aimed.windowID == windowID, TreeParser.fields.contains(aimed.info.role) else {
+                return "Could not confirm the target field."
+            }
+            base["session"] = aimed.session
+            base["element_token"] = aimed.token
+        }
+        screenAt = .distantPast
+        func send(foreground: Bool) async -> [String: Any] {
+            var args = base
+            if foreground { args["delivery_mode"] = "foreground" }
+            if mods.isEmpty {
+                args["key"] = key
+                return await act("press_key", args)
+            }
+            args["keys"] = mods + [key]
+            return await act("hotkey", args)
+        }
+        if aimed == nil, mods == ["cmd"], key == "[" || key == "]", SafetyGate.isBrowser(current.appName) {
+            // Chromium can accept a background shortcut without navigating. Use one
+            // window-scoped foreground action, then wait for proof before the next command.
+            guard let before = await pageLocation(current), !Task.isCancelled,
+                  await mainWindow(pid: current.pid, waitSeconds: 0)?.id == windowID,
+                  target == current else { return "Could not identify the current page." }
+            let reply = await send(foreground: true)
+            clearSnapshot()
+            if reply.failureText != nil && !reply.mayHaveHappened { return "Could not navigate in this window." }
+            for delay in [70, 170, 350] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return "Stopped by the user." }
+                if let after = await pageLocation(current), before.changed(to: after) {
+                    return key == "[" ? "Navigated back." : "Navigated forward."
+                }
+            }
+            return "Could not verify browser navigation."
+        }
+        var reply = await send(foreground: false)
+        if aimed == nil, reply.failureText != nil, !reply.mayHaveHappened { reply = await send(foreground: true) }
+        if let failure = reply.failureText { return "Could not press \(keys): \(failure.prefix(200))." }
+        if !mods.isEmpty { clearSnapshot(); target?.windowID = nil }
+        return "Pressed \(keys)."
+    }
+
+    private func menu(_ path: String) async -> String {
+        let labels = path.split(separator: ">").map { [$0.trimmingCharacters(in: .whitespaces)] }.filter { !$0[0].isEmpty }
+        guard labels.count > 1 else { return "Give the menu path, e.g. Arquivo > Novo." }
+        let (problem, _) = await runMenu(labels)
+        return problem.map { "The menu \(path) did not run: \($0)" } ?? "Ran the menu \(path)."
+    }
+
+    private func openURL(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "Give the address." }
+        if !text.contains("://") { text = "https://" + text }
+        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
+            return "That is not a web address."
+        }
+        onAction("open \(url.host ?? text)")
+        guard NSWorkspace.shared.open(url) else { return "Could not open that address." }
+        clearSnapshot()
+        return "Opened \(url.absoluteString) in the browser."
+    }
+
+    /// Taken by the driver, which already has the permission to see the screen; Flux itself has not.
+    private func saveScreenshot() async -> String {
+        let file = SystemControl.screenshotFile()
+        let reply = await cua.call("get_desktop_state", ["screenshot_out_file": file.path, "session": CuaDriver.session])
+        return FileManager.default.fileExists(atPath: file.path) ? "Done." : "Could not take the picture: \(reply.failureText ?? "no image")."
+    }
+
+    private func look() async -> ToolOutcome {
+        onAction("look at the screen")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("flux-look-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let reply = await cua.call("get_desktop_state", [
+            "max_image_dimension": 1280, "screenshot_out_file": file.path, "session": CuaDriver.session,
+        ])
+        guard let data = try? Data(contentsOf: file), !data.isEmpty else {
+            return .init(text: "Could not capture the screen: \(reply.failureText ?? "no image").")
+        }
+        return .init(text: "A screenshot of the whole screen is attached in the next message.", imageBase64: data.base64EncodedString())
+    }
+
+    private func setVolume(_ level: String) async -> String {
+        let wanted = level.lowercased().trimmingCharacters(in: .whitespaces)
+        let script: String
+        switch wanted {
+        case "up": script = "set volume output volume (((output volume of (get volume settings)) + 12))"
+        case "down": script = "set volume output volume (((output volume of (get volume settings)) - 12))"
+        case "mute": script = "set volume with output muted"
+        case "unmute": script = "set volume without output muted"
+        default:
+            guard let number = Int(wanted.filter(\.isNumber)), (0...100).contains(number) else {
+                return "Give up, down, mute, unmute, or a number from 0 to 100."
+            }
+            script = "set volume output volume \(number)"
+        }
+        onAction("volume \(wanted)")
+        let read = "output volume of (get volume settings)"
+        guard let result = try? await ProcessRunner.run("/usr/bin/osascript", ["-e", script, "-e", read], timeout: 5), result.status == 0 else {
+            return "Could not change the volume."
+        }
+        let now = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return wanted == "mute" ? "The sound is muted." : "The volume is now \(now) out of 100."
+    }
+
+    private func quitApp(_ name: String) -> String {
+        let wanted = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        guard !wanted.isEmpty else { return "Give the app name." }
+        let known = AppIndex.shared.bundleID(for: name)
+        let me = ProcessInfo.processInfo.processIdentifier
+        let match = NSWorkspace.shared.runningApplications.first { app in
+            guard app.activationPolicy == .regular, app.processIdentifier != me else { return false }
+            if let known { return app.bundleIdentifier?.lowercased() == known.lowercased() }
+            // Whole words only: "Code" is not Xcode.
+            let appName = AppIndex.fold(app.localizedName ?? "")
+            let bundle = (app.bundleIdentifier ?? "").lowercased()
+            return " \(appName) ".contains(" \(wanted) ") || bundle.hasSuffix(".\(wanted)")
+        }
+        guard let match else { return "\(name) is not running." }
+        onAction("quit \(match.localizedName ?? name)")
+        match.terminate()
+        if target?.pid == Int(match.processIdentifier) { target = nil }
+        return "Asked \(match.localizedName ?? name) to quit."
+    }
+}
+
+/// Turns cua-driver's accessibility tree into the short numbered list a small model can read.
+enum TreeParser {
+    private static let structural: Set<String> = [
+        "Window", "MenuBar", "MenuBarItem", "Group", "ScrollArea", "SplitGroup", "Toolbar", "Splitter", "LayoutArea",
+        "Unknown", "List", "Outline", "Table", "Row", "Column", "ScrollBar", "TabGroup", "Sheet", "WebArea",
+    ]
+    static let fields: Set<String> = ["TextField", "TextArea", "SearchField", "ComboBox", "SecureTextField"]
+
+    struct Reading {
+        var lines: [String] = []
+        var rows: [Int: Toolbox.Row] = [:]
+        var controls: [Screen.Control] = []
+        var texts: [String] = []
+        /// The titles in the menu bar.
+        var menus: [String] = []
+        /// What parts of the window are called: "Mensagens na conversa com Vitor".
+        var headings: [String] = []
+        /// The part of the window that scrolls, when there is one.
+        var scrollRow: Int?
+    }
+
+    /// Roles that scroll, the likeliest to hold what the user is reading first.
+    private static let scrolling = ["WebArea", "ScrollArea", "OpaqueProviderGroup", "Table", "Outline", "List", "TextArea"]
+
+    /// A control as the driver describes it apart from the text tree.
+    private struct Known {
+        let role: String, label: String, value: String?, presses: Bool, enabled: Bool, automationID: String
+
+        init?(_ element: [String: Any]) {
+            guard let role = element["role"] as? String, role.hasPrefix("AX") else { return nil }
+            func text(_ key: String) -> String { TreeParser.visible(element[key] as? String ?? "") }
+            let title = text("title"), description = text("description"), value = text("value"), shown = text("label")
+            automationID = element["automation_id"] as? String ?? ""
+            self.role = String(role.dropFirst(2))
+            label = title.isEmpty || description.isEmpty || title == description ? [title, description].first { !$0.isEmpty } ?? (shown == value ? "" : shown) : "\(title) – \(description)"
+            self.value = element["value"] == nil ? nil : value
+            presses = (element["actions"] as? [String])?.contains { $0.lowercased().contains("press") } ?? false
+            enabled = element["enabled"] as? Bool ?? true
+        }
+    }
+
+    /// Without the marks that only set the direction of writing. WhatsApp puts one before most of its names.
+    static func visible(_ text: String) -> String { text.filter { !["\u{200E}", "\u{200F}", "\u{202A}", "\u{202C}"].contains($0) }.trimmingCharacters(in: .whitespaces) }
+
+    /// `elements` are the same controls in separate fields. The tree is one text, where a message with a line break or a parenthesis
+    /// runs into the name after it, and where a message could even pass for a button; so names are taken from the elements.
+    static func parse(_ tree: String, elements: [[String: Any]] = []) -> Reading {
+        var reading = Reading()
+        var known: [Int: Known] = [:]
+        for element in elements { if let index = (element["element_index"] as? NSNumber)?.intValue { known[index] = Known(element) } }
+        var seen = Set<Int>()
+        var scrollRank = scrolling.count
+        // Rows and buttons with no name of their own, still waiting for the first text inside them to name them.
+        var nameless: [(depth: Int, index: Int, role: String)] = []
+        for raw in tree.replacingOccurrences(of: "\u{200E}", with: "").split(separator: "\n") {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("- ") else { continue }
+            let depth = raw.prefix { $0 == " " }.count
+            nameless.removeAll { $0.depth >= depth }
+            line.removeFirst(2)
+
+            var index: Int?
+            if line.hasPrefix("["), let close = line.firstIndex(of: "]"),
+               let number = Int(line[line.index(after: line.startIndex)..<close]) {
+                index = number
+                line = String(line[line.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+            }
+            guard line.hasPrefix("AX") else { continue }
+            let roleEnd = line.firstIndex(where: { $0 == " " }) ?? line.endIndex
+            let role = String(line[line.index(line.startIndex, offsetBy: 2)..<roleEnd])
+            var fact: Known?
+            if !known.isEmpty, let number = index {
+                guard let found = known[number], found.role == role, seen.insert(number).inserted else { continue }
+                fact = found
+            }
+            let label: String
+            let value: String?
+            if let fact {
+                label = fact.label
+                value = fact.value
+            } else {
+                var rest = String(line[roleEnd...])
+                if let attrs = rest.range(of: #" \[(id|help|actions|enabled|custom_actions|selected|focused|value)[=\]].*$"#, options: .regularExpression) {
+                    rest.removeSubrange(attrs)
+                }
+                let title = firstMatch(#"^\s*"([^"]*)""#, in: rest)
+                let description = firstMatch(#"\(([^)]*)\)"#, in: rest)
+                value = firstMatch(#"= "([^"]*)""#, in: rest)
+                label = [title, description].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " – ")
+            }
+            let presses = fact?.presses ?? raw.contains("press")
+            if let holder = nameless.last, let name = [label, value ?? ""].first(where: { $0.contains(where: \.isLetter) || $0.contains(where: \.isNumber) }) {
+                nameless.removeAll()
+                let name = String(name.prefix(120))
+                reading.rows[holder.index] = Toolbox.Row(role: holder.role, label: name)
+                reading.lines.append("[\(holder.index)] \(holder.role) \"\(name.prefix(90))\"")
+                reading.controls.append(.init(row: holder.index, role: holder.role, label: name, isNamedInside: true))
+            }
+
+            guard let index else {
+                let shown = [value ?? "", label].filter { !$0.isEmpty }.joined(separator: " – ")
+                if role == "StaticText", !shown.isEmpty {
+                    reading.lines.append("text \"\(shown.prefix(140))\"")
+                    if reading.texts.last != shown { reading.texts.append(String(shown.prefix(300))) }
+                }
+                continue
+            }
+            reading.rows[index] = Toolbox.Row(role: role, label: label.isEmpty ? ((value ?? "").contains(where: \.isLetter) ? value! : "") : label, automationID: fact?.automationID ?? "")
+            if let rank = scrolling.firstIndex(of: role), rank < scrollRank {
+                scrollRank = rank
+                reading.scrollRow = index
+            }
+            if role == "MenuBarItem", !label.isEmpty { reading.menus.append(label) }
+            if role == "Group", !label.isEmpty { reading.headings.append(label) }
+            if label.isEmpty, (value ?? "").isEmpty, role == "Row" || ["Cell", "Button", "Link", "MenuItem", "Group"].contains(role) && presses {
+                nameless.append((depth, index, role))
+            }
+            if role == "StaticText" {
+                let shown = [value ?? "", label].filter { !$0.isEmpty }.joined(separator: " – ")
+                if !shown.isEmpty, reading.texts.last != shown { reading.texts.append(String(shown.prefix(300))) }
+            }
+            // A video player is a group, and pressing it is what "clica no vídeo" means.
+            let isPlayer = role == "Group" && presses && label.range(of: "(?i)video player|player de v[ií]deo", options: .regularExpression) != nil
+            if structural.contains(role), !(role == "Row" && !label.isEmpty), !isPlayer { continue }
+            if label.isEmpty && value == nil && !fields.contains(role) { continue }
+            var text = "[\(index)] \(role)"
+            if !label.isEmpty { text += " \"\(label.prefix(90))\"" }
+            if let value, !value.isEmpty { text += " = \"\(value.prefix(80))\"" }
+            reading.lines.append(text)
+            // Plain text in a numbered row is for reading; offering two hundred of them would bury the buttons.
+            if role == "StaticText", !presses { continue }
+            // A button may be named only by what it holds.
+            let name = label.isEmpty && !fields.contains(role) ? reading.rows[index]?.label ?? "" : label
+            let enabled = !(["Button", "CheckBox", "MenuButton", "PopUpButton", "RadioButton"].contains(role) && !(fact?.enabled ?? !raw.contains("enabled=false")))
+            reading.controls.append(.init(row: index, role: role, label: name, value: fields.contains(role) ? (value ?? "") : String((value ?? "").prefix(300)), isEnabled: enabled, automationID: fact?.automationID ?? ""))
+        }
+        return reading
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges > 1, let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
+}

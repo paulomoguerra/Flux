@@ -1,0 +1,82 @@
+name: Flux
+options:
+  bundleIdPrefix: io.github.paulomoguerra
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  MLXAudio:
+    url: https://github.com/Blaizzy/mlx-audio-swift.git
+    revision: ea001a1087a813abd1d73d7267fb9f807bddb319
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_HARDENED_RUNTIME: NO
+    DEAD_CODE_STRIPPING: YES
+targets:
+  Flux:
+    type: application
+    platform: macOS
+    sources:
+      - path: Flux
+        excludes: [Resources/Skills]
+      # Kept as a folder, so each skill stays a file that can be read and copied.
+      - path: Flux/Resources/Skills
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: MLXAudio
+        product: MLXAudioCore
+      - package: MLXAudio
+        product: MLXAudioCodecs
+      - package: MLXAudio
+        product: MLXAudioTTS
+      - package: MLXAudio
+        product: MLXAudioSTT
+      - package: MLXAudio
+        product: MLXAudioVAD
+    info:
+      path: Flux/Info.plist
+      properties:
+        CFBundleDisplayName: Flux
+        CFBundleIconFile: AppIcon
+        LSApplicationCategoryType: public.app-category.productivity
+        LSMinimumSystemVersion: "26.0"
+        NSMicrophoneUsageDescription: Flux transcribes speech on this Mac while you hold the talk key or enable continuous listening. Mute or end listening from the pill.
+        NSAppleEventsUsageDescription: Flux asks the Finder to empty the Trash or eject disks when you tell it to.
+        NSHumanReadableCopyright: ""
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.paulomoguerra.flux
+        PRODUCT_NAME: Flux
+        ENABLE_APP_SANDBOX: NO
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: Flux/Support/Flux-Bridging-Header.h
+  FluxTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: FluxTests
+    dependencies:
+      - target: Flux
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Flux.app/Contents/MacOS/Flux"
+schemes:
+  Flux:
+    build:
+      targets:
+        Flux: all
+        FluxTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - FluxTests

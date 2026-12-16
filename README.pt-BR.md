@@ -1,0 +1,44 @@
+# Flux para macOS
+
+[English](README.md) · [Contribuir](CONTRIBUTING.md) · [Licença MIT](LICENSE)
+
+O Flux permite controlar o Mac por voz ou texto, em português e inglês. A pílula mostra o que ele ouviu e a resposta. Arraste o símbolo para escolher onde ela fica. A seta abre a última conversa com o microfone desligado.
+
+<p align="center"><img src="docs/screens/conversation.png" width="840" alt="Janela do Flux com a conversa e os controles de voz em português"></p>
+
+## Instalação a partir do código
+
+Use um Mac com Apple Silicon, macOS 26 ou mais recente, Xcode 27 e a ferramenta Metal. Para usar o modelo do macOS, ative o Apple Intelligence. Alguns recursos visuais exigem macOS 27.
+
+```sh
+git clone https://github.com/paulomoguerra/Flux.git
+cd Flux
+brew install xcodegen
+xcodebuild -downloadComponent MetalToolchain
+./script/build_and_run.sh
+```
+
+O primeiro build baixa dependências e compila o MLX. O projeto usa assinatura local. Para controlar outros aplicativos, instale o [Cua Driver](https://cua.ai/driver) e conceda Acessibilidade e Gravação de Tela ao driver. O Flux precisa da permissão de microfone para ouvir você.
+
+## Primeiros comandos
+
+Segure **Option + Espaço**, fale e solte. Um toque rápido alterna a escuta contínua. **Control + Option + Escape** interrompe a tarefa. Em Ajustes, você pode escolher o atalho, o reconhecedor de voz, o modelo e o dicionário pessoal.
+
+- **T3 Code** — Diga “Escreve assim”. Depois de “Pode ditar”, fale “Ativa as automações”. Confira o texto e diga “Envia”. O Flux verifica se o campo, a conversa e a mensagem continuam iguais antes de acionar a seta. A confirmação do rascunho vale por três minutos.
+- **WhatsApp** — Diga “Rola a conversa para baixo” e depois “Mais um pouco”. Para corrigir o horário de um rascunho, diga “Não, troca 10 por 11”. Envie em um pedido separado.
+- **Navegador** — Pergunte “Sobre o que é essa matéria?” e complemente com “E a Siri?”. Com a memória de tarefas ativa, o Flux confere a página e busca os trechos relevantes por até cinco minutos.
+- **Memória** — Diga “Onde paramos?” para retomar o contexto. O histórico de tarefas pode guardar até 20 registros por 12 horas. Você pode apagá-lo em Ajustes.
+
+## Controle e privacidade
+
+Teste primeiro em uma janela de treino. Um pedido explícito pode enviar uma mensagem, alterar arquivos ou iniciar trabalho em outro aplicativo. O filtro de voz pode se enganar. Comece pelo atalho de fala e confira as permissões antes de usar a escuta contínua.
+
+O reconhecimento de voz pode rodar no Mac com o sistema, Parakeet ou Whisper. O ditado opcional do Claude Code envia áudio à Anthropic. Para respostas em voz alta em português, instale `espeak-ng`.
+
+Escolha o modelo do macOS ou Ollama para processamento local. Para usar Claude Code ou Codex, entre na conta pelo respectivo CLI. Um modelo na nuvem pode receber o pedido, controles da janela, trechos de páginas e capturas de tela. A Decisions API é opcional e tem cobrança separada.
+
+O diário pode conter falas e respostas. Evite colocar diários, chaves ou dados de terceiros em relatos de erro. Consulte o [guia de contribuição](CONTRIBUTING.md) para testar com exemplos fictícios.
+
+## Autoria
+
+Criado por [Paulo Mateus](https://github.com/paulomoguerra) e colaboradores do Flux. Você pode usar, modificar e comercializar o código seguindo a [licença MIT](LICENSE). Preserve o aviso de autoria e a licença ao redistribuir cópias ou partes substanciais do código. Fontes, ícone, modelos e ferramentas externas seguem seus próprios termos. Veja os [créditos](docs/CREDITS.md).
