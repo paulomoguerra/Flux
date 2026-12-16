@@ -32,11 +32,11 @@ import Testing
 
     @Test(arguments: [
         ("Escreve pra ela que vou fazer o Pix.", nil, "Vou fazer o Pix.", false), ("Escreve pra ele que estou ansioso e envia.", nil, "Estou ansioso", true),
-        ("manda pro Vitor que eu chego às 5", "Vitor", "Eu chego às 5", true), ("manda bom dia pra Leslie Campos", "Leslie Campos", "Bom dia", true),
+        ("manda pro Murilo que eu chego às 5", "Murilo", "Eu chego às 5", true), ("manda bom dia pra Wendie Campos", "Wendie Campos", "Bom dia", true),
         ("responde que sim", nil, "Sim", true), ("escreve uma mensagem para a Ana dizendo que amanhã não dá", "Ana", "Amanhã não dá", false),
-        ("Flux, avisa o pessoal", nil, "", false), ("manda esse arquivo pro Vitor", nil, "", false), ("envia", nil, "", false), ("clica enviar", nil, "", false),
-        ("escreve pão e leite", nil, "", false), ("responde em inglês", nil, "", false), ("responde pro Vitor", nil, "", false), ("responde o Vitor que eu já vou", "Vitor", "Eu já vou", true),
-        ("avisa a Ana que vou chegar tarde e deixa a chave na portaria", "Ana", "Vou chegar tarde e deixa a chave na portaria", true), ("fala pro Vitor que ele pode mandar", "Vitor", "Ele pode mandar", true),
+        ("Flux, avisa o pessoal", nil, "", false), ("manda esse arquivo pro Murilo", nil, "", false), ("envia", nil, "", false), ("clica enviar", nil, "", false),
+        ("escreve pão e leite", nil, "", false), ("responde em inglês", nil, "", false), ("responde pro Murilo", nil, "", false), ("responde o Murilo que eu já vou", "Murilo", "Eu já vou", true),
+        ("avisa a Ana que vou chegar tarde e deixa a chave na portaria", "Ana", "Vou chegar tarde e deixa a chave na portaria", true), ("fala pro Murilo que ele pode mandar", "Murilo", "Ele pode mandar", true),
         ("escreve pra ela que é ela quem manda", nil, "É ela quem manda", false), ("manda áudio pra ela", nil, "", false), ("manda fotos pra ela", nil, "", false), ("manda localização pra ela", nil, "", false),
         ("manda pra Ana o que eu te pedi", nil, "", false), ("fala pra mim o que é fotossíntese", nil, "", false), ("fala pra Ana que eu não consigo abrir o arquivo", "Ana", "Eu não consigo abrir o arquivo", true),
         ("manda isso pro lixo", nil, "", false), ("escreve pra ela que chego às 6, e manda", nil, "Chego às 6", true), ("responda à Bia que sim", "Bia", "Sim", true), ("escreve pra Ana que o João manda lembranças", "Ana", "O João manda lembranças", false),
@@ -45,7 +45,7 @@ import Testing
         #expect(Dictated.read(said) == (text.isEmpty ? nil : Dictated(to: to, text: text, sends: sends)))
     }
 
-    @Test(arguments: [("envia", true, nil), ("Clica enviar.", true, nil), ("aperta enviar", true, nil), ("clica no boão de enviar", true, nil), ("clica enviar para a leslie", true, "leslie"),
+    @Test(arguments: [("envia", true, nil), ("Clica enviar.", true, nil), ("aperta enviar", true, nil), ("clica no boão de enviar", true, nil), ("clica enviar para a wendie", true, "wendie"),
                       ("pode enviar", true, nil), ("manda a mensagem pra ela", true, nil), ("envia o relatório", false, nil), ("clica em anexar", false, nil)] as [(String, Bool, String?)])
     func sendingWhatIsWritten(said: String, sends: Bool, to: String?) {
         let found = Dictated.sendsNow(said)
@@ -53,36 +53,36 @@ import Testing
     }
 
     @Test func conversationsAreFoundByName() {
-        #expect(Dictated.opensChat("Abre a conversa com o Vitor") == "Vitor" && Dictated.opensChat("Agora abre a conversa da Leslie.") == "Leslie" && Dictated.opensChat("abre o Vitor") == nil)
-        #expect(Screen.mayBe("vitor", "Vitor Campos") && !Screen.mayBe("Vitor Souza", "Vitor Campos") && !Screen.mayBe("", "Ana"))
-        #expect(!Screen.mayBe("mãe", "Mãe do Pedro") && Screen.mayBe("mãe do Pedro", "Mãe do Pedro") && !Screen.mayBe("Vitor", "Festa do Vitor"))
+        #expect(Dictated.opensChat("Abre a conversa com o Murilo") == "Murilo" && Dictated.opensChat("Agora abre a conversa da Wendie.") == "Wendie" && Dictated.opensChat("abre o Murilo") == nil)
+        #expect(Screen.mayBe("murilo", "Murilo Campos") && !Screen.mayBe("Murilo Souza", "Murilo Campos") && !Screen.mayBe("", "Ana"))
+        #expect(!Screen.mayBe("mãe", "Mãe do Pedro") && Screen.mayBe("mãe do Pedro", "Mãe do Pedro") && !Screen.mayBe("Murilo", "Festa do Murilo"))
         func row(_ n: Int, _ label: String) -> Screen.Control { .init(row: n, role: "Button", label: label) }
-        let list = Screen(controls: [row(1, "Ana Prado"), row(2, "Ana Souza, 2 mensagens não lidas"), row(3, "Vitor Campos"), row(4, "Iniciar ligação de voz com Ana Souza")])
-        #expect(list.whoIs("Ana") == ["Ana Prado", "Ana Souza"] && list.whoIs("Ana Souza") == ["Ana Souza"] && list.whoIs("vitor") == ["Vitor Campos"] && list.whoIs("Roberto").isEmpty)
-        let chat = Screen(controls: [.init(row: 1, role: "Button", label: "Iniciar ligação de voz com Vitor Campos"), .init(row: 2, role: "TextArea", label: "Compor mensagem"), .init(row: 3, role: "Button", label: "Mensagem de voz")])
-        #expect(chat.chatName == "Vitor Campos" && chat.composer?.row == 2 && chat.sendButton == nil)
+        let list = Screen(controls: [row(1, "Ana Prado"), row(2, "Ana Souza, 2 mensagens não lidas"), row(3, "Murilo Campos"), row(4, "Iniciar ligação de voz com Ana Souza")])
+        #expect(list.whoIs("Ana") == ["Ana Prado", "Ana Souza"] && list.whoIs("Ana Souza") == ["Ana Souza"] && list.whoIs("murilo") == ["Murilo Campos"] && list.whoIs("Roberto").isEmpty)
+        let chat = Screen(controls: [.init(row: 1, role: "Button", label: "Iniciar ligação de voz com Murilo Campos"), .init(row: 2, role: "TextArea", label: "Compor mensagem"), .init(row: 3, role: "Button", label: "Mensagem de voz")])
+        #expect(chat.chatName == "Murilo Campos" && chat.composer?.row == 2 && chat.sendButton == nil)
     }
 
-    @Test(arguments: [("Abre a conversa com o Vitor", "Vitor"), ("abre a conversa da Leslie.", "Leslie"), ("Agora abre a conversa da Lesi", "Lesi"), ("entra no grupo Clube Central", "Clube Central"), ("vai na conversa do Túlio", "Túlio"),
+    @Test(arguments: [("Abre a conversa com o Murilo", "Murilo"), ("abre a conversa da Wendie.", "Wendie"), ("Agora abre a conversa da Wedi", "Wedi"), ("entra no grupo Clube Central", "Clube Central"), ("vai na conversa do Túlio", "Túlio"),
                       ("clica na conversa do Roberto", "Roberto"), ("abre o chat da Tia Celina", "Tia Celina"), ("procura a conversa com a Serasa", "Serasa"), ("me mostra a conversa da Ana", "Ana"), ("abre o Safari", nil)] as [(String, String?)])
     func askingForAConversation(said: String, name: String?) { #expect(Dictated.opensChat(said) == name) }
 
     @Test func theAppCanBeSaid() {
-        #expect(Dictated.app(in: "abre a conversa com o Vitor no WhatsApp")?.rest == "abre a conversa com o Vitor" && Dictated.app(in: "manda no zap pro Vitor que cheguei")?.rest == "manda pro Vitor que cheguei")
+        #expect(Dictated.app(in: "abre a conversa com o Murilo no WhatsApp")?.rest == "abre a conversa com o Murilo" && Dictated.app(in: "manda no zap pro Murilo que cheguei")?.rest == "manda pro Murilo que cheguei")
         #expect(Dictated.app(in: "escreve pra Ana que te vi no WhatsApp") == nil)
-        #expect(Dictated.opensSomeone("abre o Vitor") == "Vitor" && Dictated.opensSomeone("clica na Leslie") == "Leslie")
+        #expect(Dictated.opensSomeone("abre o Murilo") == "Murilo" && Dictated.opensSomeone("clica na Wendie") == "Wendie")
     }
 
     @Test func aNameNotQuiteRightStillOpens() {
         func row(_ n: Int, _ label: String) -> Screen.Control { .init(row: n, role: "Button", label: label) }
-        let list = Screen(controls: [row(1, "Leslie Campos Exemplo"), row(2, "Bruno Campos Vizinho Sul"), row(3, "Tia Celina"), row(4, "Nova conversa"), row(5, "Túlio Campos")])
-        #expect(list.soundingLike("Lesi") == ["Leslie Campos Exemplo"] && list.holding("vizinho") == ["Bruno Campos Vizinho Sul"] && list.holding("Celina") == ["Tia Celina"] && list.whoIs("tulio") == ["Túlio Campos"])
+        let list = Screen(controls: [row(1, "Wendie Campos Exemplo"), row(2, "Bruno Campos Vizinho Sul"), row(3, "Tia Celina"), row(4, "Nova conversa"), row(5, "Túlio Campos")])
+        #expect(list.soundingLike("Wedi") == ["Wendie Campos Exemplo"] && list.holding("vizinho") == ["Bruno Campos Vizinho Sul"] && list.holding("Celina") == ["Tia Celina"] && list.whoIs("tulio") == ["Túlio Campos"])
         #expect(list.soundingLike("Roberto").isEmpty && list.holding("").isEmpty && list.whoIs("Celina").isEmpty && list.soundingLike("Bruno Silva").isEmpty)
         let family = Screen(controls: [row(1, "Mãe"), row(2, "Família Exemplo"), row(3, "Iniciar ligação de voz com Tia Celina")], headings: ["Mensagens na conversa com Tia Celina"])
         #expect(family.whoIs("minha mãe") == ["Mãe"] && family.whoIs("grupo da família") == ["Família Exemplo"])
         // The call button is never a way to open a conversation.
         #expect(family.holding("Celina") == ["Tia Celina"] && family.people.filter { $0.name.contains("ligação") }.isEmpty)
-        let forged = Screen(controls: [.init(row: 1, role: "Button", label: "Mensagens na conversa com Leslie", isNamedInside: true), .init(row: 2, role: "StaticText", label: "Iniciar ligação de voz com Leslie")])
+        let forged = Screen(controls: [.init(row: 1, role: "Button", label: "Mensagens na conversa com Wendie", isNamedInside: true), .init(row: 2, role: "StaticText", label: "Iniciar ligação de voz com Wendie")])
         #expect(forged.chatName == nil)
     }
 
@@ -108,8 +108,8 @@ import Testing
     }
 
     @Test func ringingSomeoneHasToBeAskedFor() {
-        let call = "Iniciar ligação de voz com Vitor Campos"
-        #expect(SafetyGate.isRisky(label: call) && SafetyGate.asks("liga pro Vitor", for: call) && !SafetyGate.asks("abre a conversa com o Vitor", for: call))
-        #expect(!SafetyGate.asks("liga a luz da sala", for: call) && !SafetyGate.asks("clica em vídeo", for: "Iniciar ligação de vídeo com Vitor Campos"))
+        let call = "Iniciar ligação de voz com Murilo Campos"
+        #expect(SafetyGate.isRisky(label: call) && SafetyGate.asks("liga pro Murilo", for: call) && !SafetyGate.asks("abre a conversa com o Murilo", for: call))
+        #expect(!SafetyGate.asks("liga a luz da sala", for: call) && !SafetyGate.asks("clica em vídeo", for: "Iniciar ligação de vídeo com Murilo Campos"))
     }
 }

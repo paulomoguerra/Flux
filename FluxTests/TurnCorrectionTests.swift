@@ -35,7 +35,7 @@ private func read(_ text: String, after previous: String = "abre o Safari", age:
     @Test(arguments: [
         ("não, pra cima", "abre o Safari"), ("não, pra cima", "aumenta o volume"), ("não, sobe", "sobe o volume"), ("não, desce mais", "aumenta o volume"),
         ("não pra cima", "rola pra cima"), ("não, pra cima", "rola pra cima"), ("não, pra cima", "abre o Brave e rola pra baixo"),
-        ("não, o Brave", "fecha o Safari"), ("não, o Vitor", "manda pra Ana que eu cheguei"), ("não, o Brave", "abre o Safari e o Notas"), ("não, o Brave", "que horas são"),
+        ("não, o Brave", "fecha o Safari"), ("não, o Murilo", "manda pra Ana que eu cheguei"), ("não, o Brave", "abre o Safari e o Notas"), ("não, o Brave", "que horas são"),
         ("não, o segundo", "clica no primeiro"),
     ])
     func aFragmentWithoutASafeVerbBeforeIsNothing(said: String, previous: String) { #expect(read(said, after: previous) == nil) }
@@ -53,7 +53,7 @@ private func read(_ text: String, after previous: String = "abre o Safari", age:
 
     @Test(arguments: [
         "não, na verdade manda oi pra Ana", "não, clica em Salvar", "não, apaga o arquivo", "não, abre o WhatsApp e manda oi pra Ana", "não, abre o WhatsApp manda oi pra Ana",
-        "não, abre o Brave e liga pro Vitor", "não, escreve terça no título", "actually send it", "no, open Mail and send it", "no, click Buy", "não, sobe o arquivo",
+        "não, abre o Brave e liga pro Murilo", "não, escreve terça no título", "actually send it", "no, open Mail and send it", "no, click Buy", "não, sobe o arquivo",
     ])
     func whatCannotBeTakenBackIsNeverGiven(said: String) { #expect(read(said) == nil) }
 
@@ -71,7 +71,7 @@ private func read(_ text: String, after previous: String = "abre o Safari", age:
     ])
     func aSentenceThatDoesNotOpenByCorrectingIsNothing(said: String) { #expect(read(said) == nil) }
 
-    @Test(arguments: ["escreve uma mensagem pra Ana", "manda pra Ana", "abre o WhatsApp e responde o Vitor", "digita", "write an email to Ana", "tell Ana I'm late"])
+    @Test(arguments: ["escreve uma mensagem pra Ana", "manda pra Ana", "abre o WhatsApp e responde o Murilo", "digita", "write an email to Ana", "tell Ana I'm late"])
     func aNoInsideAMessageIsNotACorrection(previous: String) {
         #expect(read("não, abre o portão pra mim", after: previous) == nil)
         #expect(read("não, na verdade abre o Brave", after: previous) == nil)

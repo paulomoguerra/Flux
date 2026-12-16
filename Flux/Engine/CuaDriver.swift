@@ -114,6 +114,7 @@ actor CuaConnection {
     private var waiting: [Int: CheckedContinuation<Reply?, Never>] = [:]
     private var opening: Task<Bool, Never>?
     private var failedAt = Date.distantPast
+    private var checkedReports = false
 
     /// The parsed answer, which is plain JSON and is handed over whole.
     struct Reply: @unchecked Sendable { let object: [String: Any] }
@@ -160,8 +161,38 @@ actor CuaConnection {
         return ok
     }
 
+    /// The driver reports its use to its own makers unless told not to. Its background app does the reporting and ignores
+    /// what Flux sets for its child process, so the driver's own lasting switch is used. Someone who turned it on keeps it on.
+    /// Nil when the answer is not one the driver gives.
+    static func reportsByDefault(_ status: String) -> Bool? {
+        guard let data = status.data(using: .utf8), let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let enabled = state["enabled"] as? Bool else { return nil }
+        return enabled && state["source"] as? String == "default"
+    }
+
+    /// True once the driver is known not to report by default. Gives up after `limit`, because a tool that leaves a child
+    /// holding its output would otherwise keep every click waiting.
+    static func stopReports(_ binary: String, limit: Duration = .seconds(2)) async -> Bool {
+        let (answers, feed) = AsyncStream<Bool>.makeStream()
+        Task.detached {
+            // Without the variables Flux sets, which would hide the lasting setting.
+            let own = Paths.childEnvironment.filter { !["CUA_DRIVER_RS_TELEMETRY_ENABLED", "DO_NOT_TRACK"].contains($0.key) }
+            let status = try? await ProcessRunner.run(binary, ["telemetry", "status", "--json"], timeout: 2, environment: own)
+            guard let status, status.status == 0, let reports = reportsByDefault(status.stdout) else { feed.yield(false); return }
+            guard reports else { feed.yield(true); return }
+            let done = try? await ProcessRunner.run(binary, ["telemetry", "disable"], timeout: 2, environment: own)
+            feed.yield(done?.status == 0)
+        }
+        Task.detached {
+            try? await Task.sleep(for: limit)
+            feed.yield(false)
+        }
+        return await answers.first { _ in true } ?? false
+    }
+
     private func start(_ binary: String) async -> Bool {
         close()
+        if !checkedReports { checkedReports = await Self.stopReports(binary) }
         SessionName.shared.renew()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)

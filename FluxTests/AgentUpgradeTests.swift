@@ -67,6 +67,7 @@ import Foundation
         let settings = AppSettings(defaults: d)
         settings.vaultPath = dir.path
         settings.keepJournal = false
+        settings.learnSkills = true
         let mind = Mind(settings: settings, taskFile: dir.appendingPathComponent("test.json"))
         mind.beginTurn("Mostrar preferências do painel")
         mind.note(.init(app: "Gym", text: "press \"Painel\"", ok: true, acts: true))

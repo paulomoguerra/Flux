@@ -226,8 +226,8 @@ final class Mind {
         At most two facts. If there is nothing lasting, write exactly NONE.
         """
         guard let output = await ask(system, utterance) else { return }
-        // Everything may have been erased while the model was reading.
-        guard !Task.isCancelled else { return }
+        // Everything may have been erased, or remembering turned off, while the model was reading.
+        guard !Task.isCancelled, settings.rememberThings else { return }
         let said = MemoryStore.contentWords(utterance)
         for line in output.split(whereSeparator: \.isNewline).prefix(2) {
             let fact = line.trimmingCharacters(in: CharacterSet(charactersIn: " -•*"))

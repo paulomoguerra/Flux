@@ -138,6 +138,8 @@ final class Conductor {
         // Under the unit-test host the app launches, but nothing should load models or listen.
         guard !started, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         started = true
+        if !settings.keepDiagnostics { Diagnostics.erase() }
+        if !settings.rememberThings { dropUnnoticed() }
         Diagnostics.record(.launch, .ok, operation: settings.primaryProvider.rawValue, code: settings.onlyMyVoice ? "profile" : "normal")
         if settings.onlyMyVoice { voiceOwner.restore() }
 
@@ -1248,10 +1250,15 @@ final class Conductor {
         agent.reset()
         try? FileManager.default.removeItem(at: conversationFile)
         systemTurn.clearHistory()
+        dropUnnoticed()
+        mind.forgetEverything()
+    }
+
+    /// What was said and still waited to be read for facts. Goes away when remembering is turned off.
+    func dropUnnoticed() {
         noticing?.cancel()
         noticing = nil
         unnoticed = []
-        mind.forgetEverything()
     }
 
     /// "Remember that…" and "forget…" never go through the model: the answer has to match what was really stored or erased.

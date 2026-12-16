@@ -59,7 +59,7 @@ import Testing
         Screen.Control(row: 12, role: "Button", label: "Ajuda"),
     ])
     private static let mail = Screen(app: "Mail", title: "Entrada", controls: [
-        control(3, "Row", "Banco: fatura de novembro", 10, 200, 300, 60), control(1, "Row", "Ana: reunião amanhã", 10, 80, 300, 60), control(2, "Row", "Vitor: fotos da viagem", 10, 140, 300, 60),
+        control(3, "Row", "Banco: fatura de novembro", 10, 200, 300, 60), control(1, "Row", "Ana: reunião amanhã", 10, 80, 300, 60), control(2, "Row", "Murilo: fotos da viagem", 10, 140, 300, 60),
         control(6, "MenuItem", "Por data", 400, 80), control(7, "MenuItem", "Por remetente", 400, 110),
     ])
 

@@ -175,7 +175,7 @@ enum TurnCorrection {
         for index in words.indices.dropFirst() {
             let joined = joins.contains(words[index - 1].folded), paused = words[index - 1].pause
             guard joined || paused, !joins.contains(words[index].folded) else { continue }
-            // "Abre o Brave e o Notas" goes on; "abre o Brave e liga pro Vitor" does not.
+            // "Abre o Brave e o Notas" goes on; "abre o Brave e liga pro Murilo" does not.
             guard orders.contains(words[index].folded) || joined && articles.contains(words[index].folded) else { return false }
         }
         return true

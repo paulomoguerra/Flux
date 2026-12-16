@@ -408,8 +408,9 @@ private struct MemoryPane: View {
             }
             Section {
                 Toggle(pt ? "Lembrar o que conto sobre mim" : "Remember what I share about myself", isOn: $settings.rememberThings)
+                    .onChange(of: settings.rememberThings) { if !settings.rememberThings { conductor.dropUnnoticed() } }
                 if mind.facts.isEmpty {
-                    Hint(pt ? "Diga “lembra que…” para guardar uma informação." : "Say “remember that…” to save something.")
+                    if settings.rememberThings { Hint(pt ? "Diga “lembra que…” para guardar uma informação." : "Say “remember that…” to save something.") }
                 } else {
                     ForEach(mind.facts) { fact in
                         HStack(alignment: .firstTextBaseline) {
@@ -563,10 +564,13 @@ private struct DiagnosticsPane: View {
                 }
             }
             Section(pt ? "Diagnóstico local" : "Local diagnostics") {
-                Button(pt ? "Mostrar registros no Finder" : "Show logs in Finder") {
-                    NSWorkspace.shared.open(Diagnostics.directory)
+                Toggle(pt ? "Guardar registro técnico neste Mac" : "Keep a technical log on this Mac", isOn: Bindable(settings).keepDiagnostics)
+                if settings.keepDiagnostics {
+                    Button(pt ? "Mostrar registros no Finder" : "Show logs in Finder") {
+                        NSWorkspace.shared.open(Diagnostics.directory)
+                    }
                 }
-                Hint(pt ? "O Flux registra etapas, tempos, códigos de erro e resultados por 14 dias. Não inclui mensagens, áudio, perfis de voz ou imagens. O diário da conversa é configurado em Memória." : "Flux keeps stages, timing, error codes and outcomes for 14 days. No messages, audio, voice profiles or images. Manage the separate conversation journal in Memory.")
+                Hint(pt ? "O Flux não coleta nem envia dados de uso. Se você ligar, etapas, tempos e códigos de erro ficam por 14 dias só neste Mac, sem mensagens, áudio ou imagens. Desligar apaga os registros." : "Flux collects no usage data and sends none. If you turn this on, stages, timing and error codes stay on this Mac for 14 days, with no messages, audio or images. Turning it off deletes the logs.")
             }
             Section(pt ? "Componentes instalados" : "Installed components") {
                 check("Codex", report?.codexInstalled, optional: settings.primaryProvider != .codex)

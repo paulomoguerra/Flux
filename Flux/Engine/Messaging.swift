@@ -1,6 +1,6 @@
 import Foundation
 
-/// Writing to someone, read from how people say it: "escreve pra ela que vou fazer o Pix", "manda bom dia pro Vitor", "responde que sim".
+/// Writing to someone, read from how people say it: "escreve pra ela que vou fazer o Pix", "manda bom dia pro Murilo", "responde que sim".
 struct Dictated: Equatable {
     /// The person named, or nil for whoever the open conversation is with.
     var to: String?
@@ -90,7 +90,7 @@ struct Dictated: Equatable {
             return built(m[1], nil, m[2])
         }
         if let m = match(verb + #"(?:\s+(?:uma |a )?(?:mensagem(?: de resposta)?|resposta))?\s+"# + person + name + saying) { return built(m[1], m[2], m[3]) }
-        // "Avisa a Ana que…", "responde o Vitor que…": these take the person without "para".
+        // "Avisa a Ana que…", "responde o Murilo que…": these take the person without "para".
         if let m = match(#"(avisa|avise|avisar|responde|responda|tell)\s+(?:o\s+|a\s+)?"# + name + #"\s+(?:que|that)\s+(.+)"#) { return built(m[1], m[2], m[3]) }
         if let m = match(#"(responde|responda|responder|reply|escreve|escreva|manda|mande|fala|fale|diz|diga)\s+(?:que|that)\s+(.+)"#) { return built(m[1], nil, m[2]) }
         // "Manda um oi pra Ana": a greeting is words even with "um" before it.
@@ -105,13 +105,13 @@ struct Dictated: Equatable {
 
     private static let opening = #"(?:abre|abra|abrir|abrindo|abri|vai|va|entra|entre|mostra|mostre|volta|clica|clique|aperta|seleciona|selecione|procura|procure|acha|busca|quero ver|open|go to|show|find)"#
 
-    /// "Abre a conversa com o Vitor", "entra no grupo da família": whose conversation, or nil when it is not that.
+    /// "Abre a conversa com o Murilo", "entra no grupo da família": whose conversation, or nil when it is not that.
     static func opensChat(_ said: String) -> String? {
         let pattern = #"(?i)^\W*(?:flux\W+)?(?:agora\s+|me\s+|a[ií]\s+)*"# + opening + #"\s+(?:a[ií]\s+)?(?:n?[ao]\s+|em\s+|pr[ao]\s+|para\s+[ao]\s+|the\s+)?(?:minha\s+|meu\s+)?(?:conversa|bate[ -]papo|chat|grupo|contato|conversation|group)\s+(?:com\s+|with\s+|d[oae]\s+)?(?:o\s+|a\s+)?([\p{L}\p{N}’'&|. -]{2,50}?)[.!]*\s*$"#
         return captured(pattern, said)?.replacingOccurrences(of: #"(?i)\s+(?:a[ií]|pra mim|por favor|agora)$"#, with: "", options: .regularExpression)
     }
 
-    /// "Abre o Vitor", "clica na Leslie": may be a person when the window is a list of conversations.
+    /// "Abre o Murilo", "clica na Wendie": may be a person when the window is a list of conversations.
     static func opensSomeone(_ said: String) -> String? {
         captured(#"(?i)^\W*(?:flux\W+)?(?:agora\s+)?"# + opening + #"\s+(?:n?[ao]\s+|em\s+|pr[ao]\s+|com\s+[ao]?\s*)?([\p{L}\p{N}’'&|. -]{2,50}?)[.!]*\s*$"#, said)
     }
@@ -139,7 +139,7 @@ struct Dictated: Equatable {
         return String(said[name]).trimmingCharacters(in: .whitespaces)
     }
 
-    /// "Envia", "clica enviar", "aperta o botão de enviar para a Leslie": send what is already written. The name is given when one was said.
+    /// "Envia", "clica enviar", "aperta o botão de enviar para a Wendie": send what is already written. The name is given when one was said.
     static func sendsNow(_ said: String) -> (Bool, to: String?) {
         let plain = QuickCommand.normal(said)
         let pattern = #"^(?:(?:clica|clique|clicar|aperta|aperte|apertar|click|press)(?: em| no| na| o| on)?(?: bo\w{0,2}ao(?: de)?)? )?(?:envia|envie|enviar|manda|mande|mandar|send)(?: a mensagem| isso| isso ai| it)?(?: (?:para|pra|pro) (?:a |o )?(.+))?$"#
@@ -158,7 +158,7 @@ extension Screen {
 
     /// Who the open conversation is with, when the window says so.
     var chatName: String? {
-        // Only names the app itself gives, from their beginning: a message that says "mensagens na conversa com Leslie" proves nothing.
+        // Only names the app itself gives, from their beginning: a message that says "mensagens na conversa com Wendie" proves nothing.
         let own = headings + controls.filter { !$0.isNamedInside && ["Button", "PopUpButton", "MenuButton"].contains($0.role) }.map(\.label)
         for pattern in [#"(?i)^(?:mensagens na conversa com|messages in (?:the )?(?:chat|conversation) with)\s+"#, Self.calling] {
             for label in own {
@@ -211,7 +211,7 @@ extension Screen {
 
     private static func parts(_ name: String) -> [String] { AppIndex.fold(name).split { !$0.isLetter && !$0.isNumber }.map(String.init) }
 
-    /// "Vitor" may be Vitor Campos. It is not "Festa do Vitor", and "mãe" is not "Mãe do Pedro": a name that goes on with "do" is
+    /// "Murilo" may be Murilo Campos. It is not "Festa do Murilo", and "mãe" is not "Mãe do Pedro": a name that goes on with "do" is
     /// someone else unless all of it was said.
     static func mayBe(_ said: String, _ name: String) -> Bool {
         let wanted = parts(said), has = parts(name)
@@ -251,7 +251,7 @@ extension Screen {
         return []
     }
 
-    /// Names that sound like it, as a recognizer gets them wrong: "Lesi" for Leslie. The other words said have to be there as they are.
+    /// Names that sound like it, as a recognizer gets them wrong: "Wedi" for Wendie. The other words said have to be there as they are.
     func soundingLike(_ said: String) -> [String] {
         let wanted = Self.parts(Self.spellings(said).last ?? said)
         guard let first = wanted.first, first.count >= 4 else { return [] }

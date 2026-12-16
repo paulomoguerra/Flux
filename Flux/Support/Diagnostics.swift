@@ -1,6 +1,6 @@
 import Foundation
 
-/// Developer telemetry local to this Mac. No free text or tool arguments cross the file boundary.
+/// A technical log that stays on this Mac, and only for whoever turns it on. No free text or tool arguments cross the file boundary.
 enum Diagnostics {
     enum Event: String, Codable {
         case launch, shutdown, session, microphone, speaker, transcription, turn, provider, workspace
@@ -64,7 +64,7 @@ enum Diagnostics {
     static func reason(_ message: String) -> String {
         let value = AppIndex.fold(message)
         for (match, code) in [
-            ("recus", "refused"), ("refus", "refused"), ("bloquead", "blocked"), ("blocked", "blocked"), ("stale", "stale_element"),
+            ("ja ha um texto", "busy"), ("already a draft", "busy"), ("recus", "refused"), ("refus", "refused"), ("bloquead", "blocked"), ("blocked", "blocked"), ("stale", "stale_element"),
             ("tempo", "timeout"), ("timeout", "timeout"), ("timed out", "timeout"), ("did not answer", "timeout"),
             ("app_not_installed", "app_not_installed"), ("nao se moveu", "stationary"), ("mudou", "changed"),
             ("expired", "expired"), ("expirou", "expired"), ("nao encontrei", "missing"), ("nao consegui conferir", "unverified"),
@@ -80,10 +80,13 @@ enum Diagnostics {
         #if DEBUG
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         #endif
+        guard AppSettings.store.bool(forKey: "keepDiagnostics") else { return }
         let date = Date(), id = turn
         let elapsed = since.map { max(0, Int(date.timeIntervalSince($0) * 1_000)) }
         let op = token(operation), result = token(code)
         queue.async {
+            // Turned off meanwhile: nothing may come back after the log was erased.
+            guard AppSettings.store.bool(forKey: "keepDiagnostics") else { return }
             let entry = Entry(time: timestamp.string(from: date), session: session, turn: id, build: build,
                               event: event, status: status, operation: op, code: result, ms: elapsed, count: count)
             try? write(entry, to: directory)
@@ -92,13 +95,22 @@ enum Diagnostics {
 
     static func flush() { queue.sync {} }
 
+    /// Turning the log off also removes what it had written.
+    static func erase(in folder: URL = directory) {
+        queue.sync { logs(in: folder).forEach { try? FileManager.default.removeItem(at: $0) } }
+    }
+
+    private static func logs(in folder: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("events-") && $0.pathExtension == "jsonl" }
+    }
+
     static func write(_ entry: Entry, to folder: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if entry.event == .launch {
-            for url in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-                guard url.lastPathComponent.hasPrefix("events-"), url.pathExtension == "jsonl",
-                      let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+            for url in logs(in: folder) {
+                guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                       Date().timeIntervalSince(modified) > 14 * 86_400 else { continue }
                 try? fm.removeItem(at: url)
             }

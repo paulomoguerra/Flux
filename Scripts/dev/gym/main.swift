@@ -69,9 +69,9 @@ struct Gym: View {
 /// Like WhatsApp: the send button exists only while something is written, and the header says who the conversation is with.
 /// GYM=chat opens this one. GYM=deaf does too, with a send button that ignores presses.
 struct Chat: View {
-    static let people = ["Vitor Campos", "Leslie Campos", "Ana Souza", "Ana Prado", "Tia Celina"]
+    static let people = ["Murilo Campos", "Wendie Campos", "Ana Souza", "Ana Prado", "Tia Celina"]
     /// Found only by searching, as in a long list.
-    static let others = ["Roberto Lima", "Vitor Encanador"]
+    static let others = ["Roberto Lima", "Murilo Encanador"]
     @State private var searching = false
     @State private var query = ""
     @FocusState private var focus: String?
@@ -102,7 +102,7 @@ struct Chat: View {
                     TextField("Pesquisar", text: $query).focused($focus, equals: "search").accessibilityHidden(true).onChange(of: query) { note("search \(query)") }
                     Button("x") { searching = false; query = ""; note("search closed") }.accessibilityLabel("\u{200E}Fechar pesquisa")
                 }
-                ForEach(shown, id: \.self) { name in Button(name) { open = name; note("chat \(name)") }.accessibilityLabel(name == "Leslie Campos" ? "\(name), \u{200E}2 mensagens não lidas" : name).accessibilityValue("Mensagem de \(name), olá (até 97%)\n\nlinha dois") }
+                ForEach(shown, id: \.self) { name in Button(name) { open = name; note("chat \(name)") }.accessibilityLabel(name == "Wendie Campos" ? "\(name), \u{200E}2 mensagens não lidas" : name).accessibilityValue("Mensagem de \(name), olá (até 97%)\n\nlinha dois") }
             }.frame(width: 190)
             VStack(alignment: .leading) {
                 HStack { Button(open) {}; Button("Ligar") { note("called \(open)") }.accessibilityLabel("Iniciar ligação de voz com \(open)") }

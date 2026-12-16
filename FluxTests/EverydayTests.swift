@@ -87,7 +87,7 @@ private let installed: [String: EverydayTests.App] = [
 
 /// The conversations in the list of the chat window.
 private let people = Screen(app: "WhatsApp", controls: [
-    .init(row: 1, role: "Button", label: "Vitor Campos", value: "Beleza"), .init(row: 2, role: "Button", label: "Ana Souza", value: "Chego já"),
+    .init(row: 1, role: "Button", label: "Murilo Campos", value: "Beleza"), .init(row: 2, role: "Button", label: "Ana Souza", value: "Chego já"),
     .init(row: 3, role: "Button", label: "Mãe", value: "Liga pra mim"), .init(row: 4, role: "Button", label: "Família Exemplo", value: "Foto"),
 ])
 
@@ -387,22 +387,22 @@ private let video: [Phrase] = [
 ]
 
 private let chats: [Phrase] = [
-    Phrase("abre a conversa com o Vitor", on: .chat, .chat("Vitor")),
+    Phrase("abre a conversa com o Murilo", on: .chat, .chat("Murilo")),
     Phrase("entra no grupo da família", on: .chat, .chat("família")),
     Phrase("abre a Ana", on: .chat, .chat("Ana")),
     Phrase("abre a conversa com a Ana no WhatsApp", .chat("Ana")),
-    Phrase("manda pro Vitor que eu tô chegando", on: .chat, .tell("Vitor", "Eu tô chegando")),
+    Phrase("manda pro Murilo que eu tô chegando", on: .chat, .tell("Murilo", "Eu tô chegando")),
     Phrase("manda uma mensagem pra Ana dizendo que vou atrasar", .tell("Ana", "Vou atrasar")),
     Phrase("fala pra minha mãe que eu tô indo", .tell("minha mãe", "Eu tô indo")),
     Phrase("pode avisar a Ana que deu certo", .tell("Ana", "Deu certo")),
     Phrase("responde que eu vou sim", on: .chat, .tell(nil, "Eu vou sim")),
     Phrase("escreve pra Ana que o jantar é às 8", on: .chat, .tell("Ana", "O jantar é às 8", sends: false)),
     Phrase("aperta enviar", on: .chat, .send),
-    Phrase("vai na conversa da Leslie aí", on: .chat, .chat("Leslie")),
+    Phrase("vai na conversa da Wendie aí", on: .chat, .chat("Wendie")),
     Phrase("manda um oi pra Ana", on: .chat, .tell("Ana", "Oi")),
     Phrase("escreve que eu já tô chegando e envia", on: .chat, .tell(nil, "Eu já tô chegando")),
     Phrase("por favor avisa a Ana que eu chego às 7", .tell("Ana", "Eu chego às 7")),
-    Phrase("mano manda pro Vitor que eu cheguei", on: .chat, .tell("Vitor", "Eu cheguei")),
+    Phrase("mano manda pro Murilo que eu cheguei", on: .chat, .tell("Murilo", "Eu cheguei")),
 ]
 
 private let mac: [Phrase] = [
@@ -428,7 +428,7 @@ private let files: [Phrase] = [
 private let twoOrders: [Phrase] = [
     Phrase("abre o Safari e o Spotify", .open(.safari), .open(.spotify)),
     Phrase("rola pra baixo depois volta", on: .news, .scroll(.down), .keys("cmd+[")),
-    Phrase("abre o WhatsApp e manda pro Vitor que eu tô indo", .open(.whatsApp), .tell("Vitor", "Eu tô indo")),
+    Phrase("abre o WhatsApp e manda pro Murilo que eu tô indo", .open(.whatsApp), .tell("Murilo", "Eu tô indo")),
     Phrase("abre o Spotify e toca Djavan", .open(.spotify), .play("Djavan")),
     Phrase("muda pra 1080p e bota em tela cheia", on: .youTube, .quality("1080"), .fullVideo),
     Phrase("tira um print e abre as Fotos", .system("screenshot"), .open(.photos)),
@@ -441,7 +441,7 @@ private let twoOrders: [Phrase] = [
 private let corrections: [Phrase] = [
     Phrase("não, abre o WhatsApp", after: "abre o Spotify", .open(.whatsApp)),
     Phrase("opa, fecha o Spotify", after: "fecha o WhatsApp", .quit(.spotify)),
-    Phrase("não, manda pro Vitor que chego às 6", on: .chat, after: "manda pro Vitor que chego às 5", .tell("Vitor", "Chego às 6")),
+    Phrase("não, manda pro Murilo que chego às 6", on: .chat, after: "manda pro Murilo que chego às 5", .tell("Murilo", "Chego às 6")),
     Phrase("na verdade abre o Finder", after: "abre as Notas", .open(.finder)),
     Phrase("não, o WhatsApp", after: "abre o Spotify", .open(.whatsApp)),
     Phrase("abre o Spotify quer dizer o WhatsApp", .open(.whatsApp)),
@@ -451,7 +451,7 @@ private let refusals: [Phrase] = [
     Phrase("não abre o Brave", .nothing),
     Phrase("ô não abre o Spotify não", .nothing),
     Phrase("não fecha a aba", on: .news, .nothing),
-    Phrase("não manda nada pro Vitor", on: .chat, .nothing),
+    Phrase("não manda nada pro Murilo", on: .chat, .nothing),
     Phrase("não quero que tu feche o Spotify", .nothing),
     Phrase("fecha o Spotify não", .nothing),
     Phrase("abre o Spotify mas não toca nada", .open(.spotify)),
@@ -463,19 +463,19 @@ private let talk: [Phrase] = [
     Phrase("o brilho tá bom assim", .brain),
     Phrase("a música parou do nada", on: .spotify, .brain),
     Phrase("manda um áudio pra Ana", on: .chat, .brain),
-    Phrase("liga pro Vitor", on: .chat, .brain),
+    Phrase("liga pro Murilo", on: .chat, .brain),
     Phrase("abre a porta da garagem", .brain),
 ]
 
 /// Additional short requests, including language changes in the same breath.
 private let followUps: [Phrase] = [
     Phrase("no WhatsApp, abre a conversa com a Ana", .chat("Ana")),
-    Phrase("no zap me mostra a conversa do Vitor", .chat("Vitor")),
+    Phrase("no zap me mostra a conversa do Murilo", .chat("Murilo")),
     Phrase("pelo WhatsApp, escreve pra Ana que já saí", .tell("Ana", "Já saí", sends: false)),
-    Phrase("no WhatsApp manda pro Vitor que eu cheguei", .tell("Vitor", "Eu cheguei")),
-    Phrase("abre o bate-papo com a Leslie", on: .chat, .chat("Leslie")),
+    Phrase("no WhatsApp manda pro Murilo que eu cheguei", .tell("Murilo", "Eu cheguei")),
+    Phrase("abre o bate-papo com a Wendie", on: .chat, .chat("Wendie")),
     Phrase("abre a conversa da Ana no Whats App por favor", .chat("Ana")),
-    Phrase("vai pro chat do Vitor no zap", .chat("Vitor")),
+    Phrase("vai pro chat do Murilo no zap", .chat("Murilo")),
     Phrase("abre o Brave e scroll down", .open(.brave), .scroll(.down)),
     Phrase("rola um pouquinho pra baixo", .scroll(.down, .little)),
     Phrase("sobe só mais um pouquinho", .scroll(.up, .little)),

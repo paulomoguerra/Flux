@@ -48,4 +48,14 @@ import Testing
         let b = try #require(ChatContext.editor(in: other, window: window))
         #expect(!a.0.matches(b.0))
     }
+
+    /// A draft left in the field used to be reported as "the chat changed", once for each new dictation.
+    @Test @MainActor func aDraftAlreadyThereIsNamedAsTheReason() throws {
+        let occupied = try #require(SystemTurn.obstacle(to: "Outro texto", over: "Ativa as automações.", pt: true))
+        #expect(occupied.contains("Já há um texto") && !occupied.contains("mudou"))
+        #expect(Diagnostics.reason(occupied) == "busy")
+        #expect(SystemTurn.obstacle(to: "Other text", over: "Draft", pt: false).map(Diagnostics.reason) == "busy")
+        #expect(SystemTurn.obstacle(to: "Uma linha\noutra", over: "", pt: false)?.contains("line break") == true)
+        #expect(SystemTurn.obstacle(to: "Outro texto", over: "", pt: true) == nil)
+    }
 }

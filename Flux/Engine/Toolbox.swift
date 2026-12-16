@@ -1374,7 +1374,7 @@ enum TreeParser {
         var texts: [String] = []
         /// The titles in the menu bar.
         var menus: [String] = []
-        /// What parts of the window are called: "Mensagens na conversa com Vitor".
+        /// What parts of the window are called: "Mensagens na conversa com Murilo".
         var headings: [String] = []
         /// The part of the window that scrolls, when there is one.
         var scrollRow: Int?

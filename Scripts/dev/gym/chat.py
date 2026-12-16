@@ -28,7 +28,7 @@ def check(mode, provider=None):
     env = dict(os.environ, FLUX_ONLY_APP="io.github.paulomoguerra.fluxgym", FLUX_ONLY_PID=pid, FLUX_QUIET="1")
     try:
         assert " ready" in events.read_text()
-        commands = ["abre a conversa com o Vitor", "escreve pra ele que já saí", "clica em enviar"]
+        commands = ["abre a conversa com o Murilo", "escreve pra ele que já saí", "clica em enviar"]
         normal = mode in ("chat", "deaf")
         if normal:
             commands += ["manda pra Ana que amanhã sim", "abre a conversa com a Tia Celina", "abre a conversa com o Roberto"]
@@ -40,7 +40,7 @@ def check(mode, provider=None):
             env["FLUX_TEST_WORKSPACE"] = str(tmp)
             args = [flux, "--headless", "--profile", f"ReplyCheck{provider}", "--brain", provider, "--first"]
             commands = [
-                "Escreve uma mensagem de resposta pro Vitor Campos dizendo que vou chegar mais tarde.",
+                "Escreve uma mensagem de resposta pro Murilo Campos dizendo que vou chegar mais tarde.",
                 "Por que você não o conseguiu escrever?",
                 "Nesse grupo.",
                 "Envia.",
@@ -68,11 +68,11 @@ def check(mode, provider=None):
             assert "Cheguei à mensagem mais recente." in result.stdout
             print(f"PASS {mode}", flush=True)
             return
-        assert " called " not in log and " chat Vitor Campos" in log, log
+        assert " called " not in log and " chat Murilo Campos" in log, log
         sent = [line.split(" sent ")[1] for line in log.splitlines() if " sent " in line]
         if normal:
-            assert sent == ["Vitor Campos: Já saí"], log
-            assert "Enviei para Vitor Campos" in result.stdout and "mais de uma conversa" in result.stdout
+            assert sent == ["Murilo Campos: Já saí"], log
+            assert "Enviei para Murilo Campos" in result.stdout and "mais de uma conversa" in result.stdout
             assert " chat Tia Celina" in log and " chat Roberto Lima" in log, log
         else:
             assert f" {mode}" in log and not sent and "Enviei" not in result.stdout, log

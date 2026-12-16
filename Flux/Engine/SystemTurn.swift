@@ -172,11 +172,24 @@ final class SystemTurn {
                 context.waitingForText = anchor
                 return pt ? "Pode ditar." : "Go ahead."
             }
-            guard case .write(let body, let waiting) = job, waiting?.matches(anchor) != false,
-                  field.value.isEmpty, !body.contains(where: \.isNewline) else { throw changed }
+            guard case .write(let body, let waiting) = job, waiting?.matches(anchor) != false else { throw changed }
+            if let obstacle = Self.obstacle(to: body, over: field.value, pt: pt) { throw TurnProblem(text: obstacle) }
             try await writeEditor(body, expected: "", anchor: anchor, replace: false, pt: pt)
             return pt ? "Escrevi no chat aberto. \(body)" : "Drafted in the open chat. \(body)"
         }
+    }
+
+    /// Why a dictated text cannot go into the chat field as it is, or nil.
+    static func obstacle(to body: String, over current: String, pt: Bool) -> String? {
+        if !current.isEmpty {
+            return pt ? "Já há um texto nesse campo e não mexi nele. Envie ou apague esse texto antes de ditar outro."
+                : "There is already a draft in that field and I left it alone. Send or clear it before dictating another."
+        }
+        if body.contains(where: \.isNewline) {
+            return pt ? "O texto tem mais de uma linha, e a quebra poderia enviar a mensagem. Não escrevi nada."
+                : "The text has more than one line, and the line break could send it. I wrote nothing."
+        }
+        return nil
     }
 
     private func submitT3(pt: Bool) async throws -> String {
@@ -507,7 +520,7 @@ final class SystemTurn {
         if let control = try await pointedAt(clause, pt) { return try await pressed(control, pt) }
         if let screen = await toolbox.read(maxAge: 2) {
             if let control = screen.exactly(label) ?? Pointing.target(in: clause, on: screen) { return try await pressed(control, pt) }
-            // Only part of the name was said: "vídeo" must not press "Iniciar ligação de vídeo com Vitor".
+            // Only part of the name was said: "vídeo" must not press "Iniciar ligação de vídeo com Murilo".
             if let control = screen.control(named: label) {
                 try guardWeight("press", ["row": .number(Double(control.row))], named: control.label, clause, pt)
                 return try await pressed(control, pt)
@@ -794,7 +807,7 @@ final class SystemTurn {
         }
         let dictated = Dictated.read(clause)
         let now = dictated == nil ? Dictated.sendsNow(clause) : (false, to: nil)
-        // In a list of conversations "abre o Vitor" is a person, when there is one.
+        // In a list of conversations "abre o Murilo" is a person, when there is one.
         // A conversation shows its last message; a button such as Arquivadas does not.
         if !now.0, dictated == nil, let name = Dictated.opensSomeone(clause), let screen = await toolbox.read(maxAge: 1), Self.isChat(screen),
            let person = screen.whoIs(name).first, screen.count(of: person) > 0 {
@@ -879,7 +892,7 @@ final class SystemTurn {
     // MARK: - Conversations
 
     private static let chatApps = ["whatsapp", "telegram", "messages", "mensagens", "messenger", "slack", "discord", "signal", "teams", "instagram"]
-    /// The chat app used last, for "manda pro Vitor que…" said while looking at something else.
+    /// The chat app used last, for "manda pro Murilo que…" said while looking at something else.
     private var lastChatApp: String?
 
     /// A window of conversations with people. A field to write in is not enough: assistants and comment boxes have one too.

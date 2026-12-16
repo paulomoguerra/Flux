@@ -19,10 +19,17 @@ enum Paths {
         return found
     }
 
+    /// Flux collects nothing, and asks the tools it starts not to report its users either.
+    private static let reportsNothing = ["DO_NOT_TRACK": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
+                                         "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false"]
+    /// Codex takes this as an option; it has no environment variable for it.
+    static let codexReportsNothing = ["-c", "analytics.enabled=false"]
+
     static var childEnvironment: [String: String] {
         var env = ProcessInfo.processInfo.environment
         let existing = env["PATH"] ?? ""
         env["PATH"] = (searchDirs + [existing]).filter { !$0.isEmpty }.joined(separator: ":")
+        env.merge(reportsNothing) { _, off in off }
         return env
     }
 

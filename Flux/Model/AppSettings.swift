@@ -151,11 +151,12 @@ struct VoiceChoice: Identifiable, Hashable {
 final class AppSettings {
     /// Test runs keep their own preferences, so they never change the real ones.
     #if DEBUG
-    static let shared = AppSettings(defaults: Paths.profile
-        .flatMap { UserDefaults(suiteName: "io.github.paulomoguerra.flux.\($0.lowercased())") } ?? .standard)
+    nonisolated(unsafe) static let store = Paths.profile
+        .flatMap { UserDefaults(suiteName: "io.github.paulomoguerra.flux.\($0.lowercased())") } ?? .standard
     #else
-    static let shared = AppSettings()
+    nonisolated(unsafe) static let store = UserDefaults.standard
     #endif
+    static let shared = AppSettings(defaults: store)
 
     var fastModel: String { didSet { save("fastModel", fastModel) } }
     var keepWarm: Bool { didSet { save("keepWarm", keepWarm) } }
@@ -199,6 +200,12 @@ final class AppSettings {
     var learnSkills: Bool { didSet { save("learnSkills", learnSkills) } }
     var trackActivity: Bool { didSet { save("trackActivity", trackActivity) } }
     var keepJournal: Bool { didSet { save("keepJournal", keepJournal) } }
+    var keepDiagnostics: Bool {
+        didSet {
+            save("keepDiagnostics", keepDiagnostics)
+            if !keepDiagnostics { Diagnostics.erase() }
+        }
+    }
     var vaultPath: String { didSet { save("vaultPath", vaultPath) } }
 
     var look: Look { didSet { save("look", look.rawValue) } }
@@ -300,10 +307,12 @@ final class AppSettings {
         voicePT = defaults.string(forKey: "voicePT") ?? "pm_alex"
         voiceEN = defaults.string(forKey: "voiceEN") ?? "am_michael"
         speakReplies = defaults.object(forKey: "speakReplies") as? Bool ?? false
-        rememberThings = defaults.object(forKey: "rememberThings") as? Bool ?? true
-        learnSkills = defaults.object(forKey: "learnSkills") as? Bool ?? true
-        trackActivity = defaults.object(forKey: "trackActivity") as? Bool ?? true
-        keepJournal = defaults.object(forKey: "keepJournal") as? Bool ?? true
+        // Nothing about the person is written down until they ask for it, not even on their own Mac.
+        rememberThings = defaults.bool(forKey: "rememberThings")
+        learnSkills = defaults.bool(forKey: "learnSkills")
+        trackActivity = defaults.bool(forKey: "trackActivity")
+        keepJournal = defaults.bool(forKey: "keepJournal")
+        keepDiagnostics = defaults.bool(forKey: "keepDiagnostics")
         #if DEBUG
         // A test copy must never write into the real memory or journal.
         let vault = Paths.profile == nil ? "~/FluxVault" : Paths.supportDirectory.appendingPathComponent("Vault").path
@@ -315,7 +324,7 @@ final class AppSettings {
         talkShortcut = defaults.data(forKey: "talkShortcut").flatMap { try? JSONDecoder().decode(TalkShortcut.self, from: $0) }
             ?? defaults.string(forKey: "talkHotkeyID").flatMap(TalkShortcut.migrating) ?? .standard
         showHUD = defaults.object(forKey: "showHUD") as? Bool ?? true
-        userName = defaults.string(forKey: "userName") ?? NSFullUserName().components(separatedBy: " ").first ?? ""
+        userName = defaults.string(forKey: "userName") ?? ""
     }
 
     private func save(_ key: String, _ value: Any) {

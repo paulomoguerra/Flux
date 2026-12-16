@@ -29,7 +29,15 @@ Segure **Option + Espaço**, fale e solte. Um toque rápido alterna a escuta con
 - **Navegador** — Pergunte “Sobre o que é essa matéria?” e complemente com “E a Siri?”. Com a memória de tarefas ativa, o Flux confere a página e busca os trechos relevantes por até cinco minutos.
 - **Memória** — Diga “Onde paramos?” para retomar o contexto. O histórico de tarefas pode guardar até 20 registros por 12 horas. Você pode apagá-lo em Ajustes.
 
-## Controle e privacidade
+## Privacidade
+
+**O Flux não coleta nada.** Ele não tem servidor, conta, análise de uso nem envio de falhas. Os autores não recebem nenhum dado do seu uso.
+
+- **No seu Mac.** O diário, as informações sobre você, as rotinas aprendidas, a atividade dos apps e o registro técnico vêm desligados. O registro técnico guarda só tipos de evento, contagens, tempos e códigos por 14 dias. Desligar apaga os arquivos.
+- **As ferramentas que ele abre.** O Cua Driver envia relatórios de uso aos criadores dele por padrão. O Flux desliga isso com `cua-driver telemetry disable` na primeira conexão, e vale para todos os apps que usam o driver no seu Mac. Se você mesmo ligou os relatórios com `cua-driver telemetry enable`, o Flux respeita a sua escolha. O Claude Code e o Codex também são abertos com a análise de uso desligada.
+- **O que sai do Mac.** Só o que as suas escolhas enviam. Se você escolher Claude Code, Codex ou a Decisions API, esse provedor recebe o pedido e o que precisar da tela, seguindo os termos dele. Compartilhar memórias e conversas anteriores é um ajuste separado, desligado por padrão. As buscas que você pede abrem no navegador. Os modelos de voz locais são baixados do Hugging Face no primeiro uso.
+
+## Controle
 
 Teste primeiro em uma janela de treino. Um pedido explícito pode enviar uma mensagem, alterar arquivos ou iniciar trabalho em outro aplicativo. O filtro de voz pode se enganar. Comece pelo atalho de fala e confira as permissões antes de usar a escuta contínua.
 
@@ -37,7 +45,7 @@ O reconhecimento de voz pode rodar no Mac com o sistema, Parakeet ou Whisper. O 
 
 Escolha o modelo do macOS ou Ollama para processamento local. Para usar Claude Code ou Codex, entre na conta pelo respectivo CLI. Um modelo na nuvem pode receber o pedido, controles da janela, trechos de páginas e capturas de tela. A Decisions API é opcional e tem cobrança separada.
 
-O diário pode conter falas e respostas. Evite colocar diários, chaves ou dados de terceiros em relatos de erro. Consulte o [guia de contribuição](CONTRIBUTING.md) para testar com exemplos fictícios.
+Se você ligar o diário, ele guarda falas e respostas. Evite colocar diários, chaves ou dados de terceiros em relatos de erro. Consulte o [guia de contribuição](CONTRIBUTING.md) para testar com exemplos fictícios.
 
 ## Autoria
 

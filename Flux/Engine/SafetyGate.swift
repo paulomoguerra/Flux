@@ -240,7 +240,7 @@ enum SafetyGate {
             return words.filter { !Negation.isNo($0) && $0 != "don't" && !joining.contains($0) }.allSatisfy { word in (refusing ? all : said).contains { Words.same($0, word) } }
         }
         let parts = Set(folded.split(separator: " ").map(String.init))
-        // "Liga pro Vitor" rings someone; "liga a luz" does not.
+        // "Liga pro Murilo" rings someone; "liga a luz" does not.
         if !parts.isDisjoint(with: ["ligacao", "chamada", "facetime"]), !Set(said).isDisjoint(with: ["liga", "ligue", "ligar"]), !Set(said).isDisjoint(with: ["pra", "para", "pro"]) { return true }
         return named || intents.contains { !parts.isDisjoint(with: $0.label) && !Set(said).isDisjoint(with: $0.said) }
     }

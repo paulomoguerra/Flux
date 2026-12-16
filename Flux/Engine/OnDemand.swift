@@ -127,13 +127,14 @@ final class OnDemandRunner {
         }
         bridge.onDeclined = {}
         let status: Diagnostics.Status
+        var reason = "none"
         switch result {
         case .finished: status = .ok
         case .stopped: status = .cancelled
-        case .failed: status = .failed
+        case .failed(let problem): (status, reason) = (.failed, Diagnostics.reason(problem))
         case .declined: status = .rejected
         }
-        Diagnostics.record(.provider, status, operation: brain.rawValue, since: startedAt)
+        Diagnostics.record(.provider, status, operation: brain.rawValue, code: reason, since: startedAt)
         if declined { return .declined }
         // A terminated process returns like any other, so a stop is read from the task, not from the outcome.
         return Task.isCancelled ? .stopped : result
@@ -332,7 +333,7 @@ final class OnDemandRunner {
             "-c", "mcp_servers.flux.command=\"\(bridgeCommand)\"",
             "-c", "mcp_servers.flux.args=[\(bridgeArguments.map { "\"\($0)\"" }.joined(separator: ", "))]",
             "-o", answerFile.path,
-        ] + settings.codexArguments + toolOptions + [brief + "\n\nJob: " + task]
+        ] + Paths.codexReportsNothing + settings.codexArguments + toolOptions + [brief + "\n\nJob: " + task]
 
         let progress = onProgress
         try Task.checkCancellation()

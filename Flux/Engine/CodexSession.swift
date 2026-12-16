@@ -66,7 +66,7 @@ final class CodexSession {
         child.standardError = FileHandle.nullDevice
         child.executableURL = URL(fileURLWithPath: binary)
         child.arguments = ["app-server", "--stdio", "--disable", "shell_tool", "--disable", "multi_agent",
-                           "--disable", "plugins", "--disable", "apps", "-c", "mcp_servers={}", "-c", "web_search=\"disabled\""]
+                           "--disable", "plugins", "--disable", "apps", "-c", "mcp_servers={}", "-c", "web_search=\"disabled\""] + Paths.codexReportsNothing
         child.environment = OnDemandRunner.subscriptionEnvironment(Paths.childEnvironment)
         try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
         child.currentDirectoryURL = new

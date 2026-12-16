@@ -49,13 +49,21 @@ Install [Cua Driver](https://cua.ai/driver) for desktop control. Grant the drive
 - **Speech** — Choose live macOS transcription, Parakeet or Whisper Large v3 Turbo. The local models download weights on first use. Spoken replies in Portuguese use `espeak-ng`. The separate Claude Code dictation option sends speech to Anthropic.
 - **Decisions** — Use the macOS model or a local Ollama model. For cloud assistance, sign in to the Claude Code or Codex CLI and select it in Settings. The optional Decisions API has separate billing.
 - **Desktop** — Cua Driver inspects the active window and operates controls. Optional local visual pointing uses the Ollama model `qwen3-vl:2b-instruct`.
-- **Memory** — Manage the dictionary, tasks, journal, facts and learned routines in Settings. The default Markdown vault is `~/FluxVault`.
+- **Memory** — Off until you turn it on in Settings: the journal, facts about you, learned routines and app activity. They are plain Markdown files in `~/FluxVault` and stay on your Mac. Recent tasks are kept in memory while Flux is open.
+
+## Privacy
+
+**Flux collects nothing.** It has no server, account, analytics or crash reporting. Its authors receive no data from your use of it.
+
+- **On your Mac.** The journal, facts, learned routines, app activity and the technical log are all off by default. The technical log holds only event types, counts, durations and status codes, for 14 days. Turning it off deletes it.
+- **The tools it starts.** Cua Driver sends usage reports to its makers by default. Flux turns them off with `cua-driver telemetry disable` the first time it connects. This applies to every app that uses the driver on your Mac. If you turned the reports on yourself with `cua-driver telemetry enable`, Flux leaves your choice alone. Flux also starts Claude Code and Codex with their analytics off.
+- **What leaves your Mac.** Only what your choices send. If you pick Claude Code, Codex or the Decisions API, that provider receives your request and what it needs from the screen, such as interface labels, screenshots or article excerpts, under its own terms. Sharing memories and earlier conversation is a separate setting, off by default. Web searches you ask for open in your browser. Local speech models are downloaded from Hugging Face on first use.
 
 ## Before enabling continuous listening
 
 Explicit commands can send messages or change files without a second confirmation. Start with push-to-talk in a test window. Use **Control + Option + Escape** to stop. The optional speaker filter can make mistakes, especially with noise and recorded voices.
 
-Local speech recognition and a cloud decision model can be used together. Cloud providers may receive the request, interface labels, screenshots or article excerpts. Sharing previous conversations is a separate setting. Release diagnostics under `~/Library/Logs/Flux` contain event types, counts, durations and status codes. The optional journal can contain actual conversation text. Keep it out of bug reports.
+If you turn the journal on, it contains actual conversation text. Keep it out of bug reports.
 
 ## Project guide
 
