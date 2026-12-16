@@ -31,9 +31,10 @@ Segure **Option + Espaço**, fale e solte. Um toque rápido alterna a escuta con
 
 ## Privacidade
 
-**O Flux não coleta nada.** Ele não tem servidor, conta, análise de uso nem envio de falhas. Os autores não recebem nenhum dado do seu uso.
+**O Flux não envia nada aos autores, a menos que você escolha.** Não existe conta, e o envio de dados de uso vem desligado.
 
-- **No seu Mac.** O diário, as informações sobre você, as rotinas aprendidas, a atividade dos apps e o registro técnico vêm desligados. O registro técnico guarda só tipos de evento, contagens, tempos e códigos por 14 dias. Desligar apaga os arquivos.
+- **Dados de uso anônimos, opcionais.** Você pode ligar **Enviar dados de uso anônimos** em Ajustes › Privacidade para ajudar a melhorar o Flux. Ele envia os recursos e os tipos de ação que o Flux usou, a IA escolhida (local, Claude ou Codex), se deu certo, um código de erro, o tempo e as versões do Flux e do macOS. Nunca envia o que você diz ou escreve, nomes de pessoas, nomes dos apps em que o Flux agiu, telas ou arquivos. Um identificador criado a cada abertura agrupa uma sessão e nunca é salvo, então não dá para ligar uma sessão à outra. O [servidor](server) recusa tudo que não tiver o formato de um código, não guarda endereços IP e apaga os dados depois de 90 dias. Ele roda na Vercel e na Neon, que tratam a conexão como qualquer hospedagem. Desligar interrompe na hora e descarta o que estava esperando.
+- **No seu Mac.** As informações que você conta e as rotinas que o Flux aprende ficam guardadas por padrão, só neste Mac. O diário, a atividade dos apps e o registro técnico vêm desligados. O registro técnico guarda só tipos de evento, contagens, tempos e códigos por 14 dias. Desligar apaga os arquivos.
 - **As ferramentas que ele abre.** O Cua Driver envia relatórios de uso aos criadores dele por padrão. O Flux desliga isso com `cua-driver telemetry disable` na primeira conexão, e vale para todos os apps que usam o driver no seu Mac. Se você mesmo ligou os relatórios com `cua-driver telemetry enable`, o Flux respeita a sua escolha. O Claude Code e o Codex também são abertos com a análise de uso desligada.
 - **O que sai do Mac.** Só o que as suas escolhas enviam. Se você escolher Claude Code, Codex ou a Decisions API, esse provedor recebe o pedido e o que precisar da tela, seguindo os termos dele. Compartilhar memórias e conversas anteriores é um ajuste separado, desligado por padrão. As buscas que você pede abrem no navegador. Os modelos de voz locais são baixados do Hugging Face no primeiro uso.
 

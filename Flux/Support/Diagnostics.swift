@@ -1,6 +1,7 @@
 import Foundation
 
-/// A technical log that stays on this Mac, and only for whoever turns it on. No free text or tool arguments cross the file boundary.
+/// What Flux did, in codes. The log on this Mac and the usage data people may share are two separate choices, both off at first.
+/// No free text or tool arguments cross this boundary.
 enum Diagnostics {
     enum Event: String, Codable {
         case launch, shutdown, session, microphone, speaker, transcription, turn, provider, workspace
@@ -80,20 +81,32 @@ enum Diagnostics {
         #if DEBUG
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         #endif
-        guard AppSettings.store.bool(forKey: "keepDiagnostics") else { return }
+        guard keepsLog || Telemetry.isOn else { return }
         let date = Date(), id = turn
         let elapsed = since.map { max(0, Int(date.timeIntervalSince($0) * 1_000)) }
         let op = token(operation), result = token(code)
         queue.async {
-            // Turned off meanwhile: nothing may come back after the log was erased.
-            guard AppSettings.store.bool(forKey: "keepDiagnostics") else { return }
             let entry = Entry(time: timestamp.string(from: date), session: session, turn: id, build: build,
                               event: event, status: status, operation: op, code: result, ms: elapsed, count: count)
-            try? write(entry, to: directory)
+            // Each choice is read again here: turned off meanwhile, nothing may come back after the log was erased.
+            if keepsLog { try? write(entry, to: directory) }
+            outbox.add(entry)
         }
     }
 
+    private static var keepsLog: Bool { AppSettings.store.bool(forKey: "keepDiagnostics") }
+    private static let outbox = TelemetryOutbox(queue: queue, session: UUID().uuidString)
+
+    /// Writes what is left and gives shared data one second to leave.
+    static func finish() {
+        let sent = DispatchSemaphore(value: 0)
+        queue.async { outbox.drain { sent.signal() } }
+        _ = sent.wait(timeout: .now() + 1)
+    }
+
     static func flush() { queue.sync {} }
+
+    static func discardUnsent() { Telemetry.cancel(); queue.async { outbox.discard() } }
 
     /// Turning the log off also removes what it had written.
     static func erase(in folder: URL = directory) {

@@ -98,7 +98,6 @@ import Foundation
         let settings = AppSettings(defaults: d)
         settings.vaultPath = dir.path
         settings.keepJournal = false
-        settings.rememberThings = true
         let mind = Mind(settings: settings, taskFile: dir.appendingPathComponent("tasks.json"))
         mind.beginTurn("Na conversa com a Ana pergunta que horas posso chegar", activeApp: "WhatsApp")
         mind.note(.init(app: "WhatsApp", text: "type_text with the requested text", ok: true, acts: true))

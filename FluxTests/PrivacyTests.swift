@@ -2,14 +2,14 @@ import Foundation
 import Testing
 @testable import Flux
 
-/// Flux collects nothing. What it can remember stays on the Mac and waits to be turned on.
+/// Nothing leaves for the authors unless the person shares it. Records of the day wait to be turned on.
 @Suite struct PrivacyTests {
-    @Test @MainActor func nothingAboutThePersonIsKeptUntilTheyAsk() {
+    @Test @MainActor func recordsOfTheDayAndSharingWaitToBeTurnedOn() {
         let suite = "flux-privacy-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let fresh = AppSettings(defaults: defaults)
-        #expect(!fresh.rememberThings && !fresh.learnSkills && !fresh.trackActivity && !fresh.keepJournal && !fresh.keepDiagnostics)
+        #expect(!fresh.trackActivity && !fresh.keepJournal && !fresh.keepDiagnostics && !fresh.shareTelemetry)
         #expect(!fresh.shareContext && !fresh.fastDecisions && fresh.userName.isEmpty)
         fresh.trackActivity = true
         fresh.keepDiagnostics = true

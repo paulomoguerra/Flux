@@ -186,7 +186,7 @@ enum Headless {
                 print(String(format: "— turn %.1fs, first response %@s", Date().timeIntervalSince(started), first))
             }
             conductor.shutdownProviders()
-            Diagnostics.flush()
+            Diagnostics.finish()
             exit(0)
         }
         RunLoop.main.run()

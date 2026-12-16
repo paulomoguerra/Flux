@@ -1,0 +1,12 @@
+{
+  "name": "flux-telemetry",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "test": "node --test",
+    "schema": "node scripts/schema.js",
+    "report": "node scripts/report.js"
+  },
+  "dependencies": { "@neondatabase/serverless": "^1.0.0" }
+}

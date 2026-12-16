@@ -37,6 +37,12 @@ python3 -B Scripts/dev/gym/chat.py codex claude
 python3 -B Scripts/dev/gym/browser.py --articles codex claude
 ```
 
+## Shared usage data
+
+The optional usage data goes to the address in `Flux/Support/Telemetry.swift`. If you publish your own version of Flux, change it to a receiver of yours or remove the switch. The receiver is in [server](server). Run its tests with `npm install && npm test` in that folder. A Debug build sends to `FLUX_TELEMETRY_URL` when that variable is set.
+
+Any new field must be a code from a fixed list. Never add text, names, paths, dates or an identifier that lasts beyond one launch.
+
 ## Propose a change
 
 Describe the command, the expected effect, the actual effect, and your macOS and app versions. Use fictional names and synthetic inputs. Keep real messages, screenshots with personal information, voice samples, keys, logs, local workspace paths and signing identities out of issues and commits.

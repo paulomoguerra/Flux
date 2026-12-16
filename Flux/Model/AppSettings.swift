@@ -206,6 +206,12 @@ final class AppSettings {
             if !keepDiagnostics { Diagnostics.erase() }
         }
     }
+    var shareTelemetry: Bool {
+        didSet {
+            save("shareTelemetry", shareTelemetry)
+            if !shareTelemetry { Diagnostics.discardUnsent() }
+        }
+    }
     var vaultPath: String { didSet { save("vaultPath", vaultPath) } }
 
     var look: Look { didSet { save("look", look.rawValue) } }
@@ -307,12 +313,13 @@ final class AppSettings {
         voicePT = defaults.string(forKey: "voicePT") ?? "pm_alex"
         voiceEN = defaults.string(forKey: "voiceEN") ?? "am_michael"
         speakReplies = defaults.object(forKey: "speakReplies") as? Bool ?? false
-        // Nothing about the person is written down until they ask for it, not even on their own Mac.
-        rememberThings = defaults.bool(forKey: "rememberThings")
-        learnSkills = defaults.bool(forKey: "learnSkills")
+        // Memory works from the start and stays on this Mac. Records of the day, and anything that leaves, wait to be turned on.
+        rememberThings = defaults.object(forKey: "rememberThings") as? Bool ?? true
+        learnSkills = defaults.object(forKey: "learnSkills") as? Bool ?? true
         trackActivity = defaults.bool(forKey: "trackActivity")
         keepJournal = defaults.bool(forKey: "keepJournal")
         keepDiagnostics = defaults.bool(forKey: "keepDiagnostics")
+        shareTelemetry = defaults.bool(forKey: "shareTelemetry")
         #if DEBUG
         // A test copy must never write into the real memory or journal.
         let vault = Paths.profile == nil ? "~/FluxVault" : Paths.supportDirectory.appendingPathComponent("Vault").path

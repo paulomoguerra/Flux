@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "regions": ["gru1"],
+  "functions": { "api/*.js": { "maxDuration": 10 } },
+  "crons": [{ "path": "/api/clean", "schedule": "17 6 * * *" }]
+}

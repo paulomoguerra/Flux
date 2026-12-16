@@ -516,6 +516,11 @@ private struct PrivacyPane: View {
     var body: some View {
         Form {
             Section {
+                Toggle(pt ? "Enviar dados de uso anônimos" : "Share anonymous usage data", isOn: $settings.shareTelemetry)
+            } header: { Text(pt ? "Ajudar a melhorar o Flux" : "Help improve Flux") } footer: {
+                Hint(pt ? "Opcional. Envia só quais recursos e ações o Flux usou, a IA escolhida, se deu certo, o código do erro, o tempo e as versões do Flux e do macOS. Nunca envia o que você diz ou escreve, nomes, telas ou arquivos. Os dados são apagados depois de 90 dias." : "Optional. Sends only which features and actions Flux used, the AI you chose, whether it worked, the error code, the time taken, and the Flux and macOS versions. It never sends what you say or write, names, screens or files. The data is deleted after 90 days.")
+            }
+            Section {
                 Toggle(pt ? "Incluir memórias e conversa recente" : "Include memories and recent conversation", isOn: $settings.shareContext)
             } header: { Text(pt ? "Modelos na nuvem" : "Cloud models") } footer: {
                 Hint(pt ? "O provedor recebe o pedido, o tipo de janela ativa e os resultados das ferramentas usadas, inclusive conteúdo da tela quando necessário. Esta opção acrescenta seu nome, memórias relevantes, atividade, três tarefas e até oito falas recentes." : "The provider receives the request, active workspace type and tool results, including screen content when needed. Turning this on adds your name, relevant memories, app activity, three tasks and up to eight recent messages.")
@@ -570,7 +575,7 @@ private struct DiagnosticsPane: View {
                         NSWorkspace.shared.open(Diagnostics.directory)
                     }
                 }
-                Hint(pt ? "O Flux não coleta nem envia dados de uso. Se você ligar, etapas, tempos e códigos de erro ficam por 14 dias só neste Mac, sem mensagens, áudio ou imagens. Desligar apaga os registros." : "Flux collects no usage data and sends none. If you turn this on, stages, timing and error codes stay on this Mac for 14 days, with no messages, audio or images. Turning it off deletes the logs.")
+                Hint(pt ? "Etapas, tempos e códigos de erro ficam por 14 dias só neste Mac, sem mensagens, áudio ou imagens. Desligar apaga os registros. Para enviar dados de uso, veja Privacidade." : "Stages, timing and error codes stay on this Mac for 14 days, with no messages, audio or images. Turning it off deletes the logs. To share usage data, see Privacy.")
             }
             Section(pt ? "Componentes instalados" : "Installed components") {
                 check("Codex", report?.codexInstalled, optional: settings.primaryProvider != .codex)

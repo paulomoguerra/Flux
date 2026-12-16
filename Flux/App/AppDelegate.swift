@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         conductor.stopEverything()
         conductor.releaseModelsForQuit()
         Diagnostics.record(.shutdown, .ok)
-        Diagnostics.flush()
+        Diagnostics.finish()
     }
 
     private func observeCodex() {
