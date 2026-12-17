@@ -76,12 +76,14 @@ enum ProcessError: LocalizedError {
 
 enum ProcessRunner {
     /// Runs a tool to completion off the main thread. Cancelling the calling task terminates the child.
+    /// macOS takes accented letters apart in arguments ("ç" becomes "c" and a cedilla), so words the user will read go in `input`.
     static func run(
         _ executable: String,
         _ arguments: [String],
         cwd: URL? = nil,
         timeout: TimeInterval = 30,
         environment: [String: String]? = nil,
+        input: String? = nil,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> ProcessResult {
         let process = Process()
@@ -89,7 +91,8 @@ enum ProcessRunner {
         process.arguments = arguments
         process.environment = environment ?? Paths.childEnvironment
         process.currentDirectoryURL = cwd
-        process.standardInput = FileHandle.nullDevice
+        let inPipe = input.map { _ in Pipe() }
+        process.standardInput = inPipe ?? FileHandle.nullDevice
 
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -131,6 +134,14 @@ enum ProcessRunner {
                 }
                 do {
                     try process.run()
+                    if let input, let inPipe {
+                        DispatchQueue.global().async {
+                            // A child that ended without reading it all must not take Flux down with it.
+                            _ = fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+                            try? inPipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+                            try? inPipe.fileHandleForWriting.close()
+                        }
+                    }
                     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
                 } catch {
                     process.terminationHandler = nil

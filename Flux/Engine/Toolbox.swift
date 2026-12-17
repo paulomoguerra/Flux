@@ -1355,12 +1355,16 @@ final class Toolbox {
             placed.isOn = values[control.row].map { $0 == "1" }
             return placed
         }
-        var documentID: Int?
+        var documentID: Int?, address: String?
         if T3Composer.isT3(current.bundleID), let elements = reply["elements"] as? [[String: Any]],
            let url = elements.first(where: { $0["role"] as? String == "AXWebArea" })?["url"] as? String, !url.isEmpty {
-            documentID = url.hashValue
+            (documentID, address) = (url.hashValue, url)
         }
-        let seen = Screen(app: current.appName, title: (reply["window_title"] as? String) ?? "", documentID: documentID, controls: controls, texts: parsed.texts, selected: selected, headings: parsed.headings, voiceNotes: VoiceNote.read(reply["elements"] as? [[String: Any]] ?? []))
+        #if DEBUG
+        // The practice window is no web page, so a test says where it would be.
+        if Self.onlyApp != nil, T3Composer.isT3(current.bundleID) { address = ProcessInfo.processInfo.environment["FLUX_T3_ADDRESS"] }
+        #endif
+        let seen = Screen(app: current.appName, title: (reply["window_title"] as? String) ?? "", documentID: documentID, address: address, controls: controls, texts: parsed.texts, selected: selected, headings: parsed.headings, voiceNotes: VoiceNote.read(reply["elements"] as? [[String: Any]] ?? []))
         screen = seen
         screenTarget = target
         screenAt = Date()

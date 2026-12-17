@@ -75,7 +75,7 @@ struct ClaudeDictationButton: View {
     @State private var explaining = false
     @State private var error: String?
     @State private var pending: Task<Void, Never>?
-    private var pt: Bool { conductor.settings.spokenLanguage == .portuguese }
+    private var pt: Bool { conductor.settings.spokenLanguage.isPortuguese }
 
     var body: some View {
         Button {

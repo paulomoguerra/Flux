@@ -25,6 +25,8 @@ struct Screen: Equatable {
     var title = ""
     /// Session-only fingerprint of the active T3 document, never written to memory or sent to a model.
     var documentID: Int?
+    /// Where that document is, for T3 Code only, under the same rule.
+    var address: String?
     var controls: [Control] = []
     var texts: [String] = []
     /// The rows that are selected, which is all that changes when one is clicked in a list.

@@ -79,7 +79,7 @@ struct SessionPill: View {
     @FocusState private var fieldFocused: Bool
 
     private var session: Bool { conductor.conversing }
-    private var pt: Bool { conductor.settings.spokenLanguage == .portuguese }
+    private var pt: Bool { conductor.settings.spokenLanguage.isPortuguese }
     private var neon: Bool { conductor.settings.look == .neon }
     private var accent: Color { neon ? Neon.cyan : Ink.lilac }
     private var working: Bool { conductor.phase.isBusy && conductor.phase != .listening }

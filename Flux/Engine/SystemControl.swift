@@ -24,7 +24,7 @@ enum SystemControl {
         case "empty_trash": return await script("tell application \"Finder\" to empty trash")
         case "eject_all": return await MainActor.run { ejectAll() }
         case "hide_others": return await MainActor.run { NSWorkspace.shared.hideOtherApplications(); return nil }
-        case "shortcut": return await shell("/usr/bin/shortcuts", ["run", how], timeout: 60)
+        case "shortcut": return await shell("/usr/bin/shortcuts", ["run", await shortcutID(how)], timeout: 60)
         default: return "there is no system control called \(what)"
         }
     }
@@ -45,6 +45,17 @@ enum SystemControl {
             return result.stdout.hasSuffix("On\n") ? "on" : result.stdout.hasSuffix("Off\n") ? "off" : nil
         default: return nil
         }
+    }
+
+    /// By its identifier, because a name with accents does not survive the way to another program.
+    static func shortcutID(_ name: String) async -> String {
+        guard let result = try? await ProcessRunner.run("/usr/bin/shortcuts", ["list", "--show-identifiers"], timeout: 10), result.status == 0 else { return name }
+        return identifier(of: name, in: result.stdout) ?? name
+    }
+
+    static func identifier(of name: String, in list: String) -> String? {
+        let found = list.split(whereSeparator: \.isNewline).compactMap { $0.trimmingCharacters(in: .whitespaces).wholeMatch(of: /(.+) \(([0-9A-Fa-f-]{36})\)/) }
+        return (found.first { $0.1 == name } ?? found.first { AppIndex.fold(String($0.1)) == AppIndex.fold(name) }).map { String($0.2) }
     }
 
     static func shortcuts() async -> [String] {

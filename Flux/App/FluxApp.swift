@@ -87,7 +87,7 @@ struct AnswerWithMenu: View {
             }
         }
         if settings.cloudFirst {
-            Picker(settings.spokenLanguage == .portuguese ? "Raciocínio" : "Reasoning", selection: $settings.modelEffort) {
+            Picker(settings.spokenLanguage.isPortuguese ? "Raciocínio" : "Reasoning", selection: $settings.modelEffort) {
                 ForEach(ModelEffort.allCases, id: \.self) { Text($0.title).tag($0) }
             }
         }

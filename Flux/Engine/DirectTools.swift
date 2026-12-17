@@ -176,7 +176,7 @@ extension Toolbox {
         // Before it runs: stopped halfway, it may already have done something.
         remember(.pressed("“\(name)”"))
         let result: ProcessResult
-        do { result = try await ProcessRunner.run("/usr/bin/shortcuts", ["run", name], timeout: 90) }
+        do { result = try await ProcessRunner.run("/usr/bin/shortcuts", ["run", await SystemControl.shortcutID(name)], timeout: 90) }
         catch is ProcessError { throw DirectProblem("it did not finish in time.", mayHaveHappened: true) }
         try Task.checkCancellation()
         guard result.status == 0 else { throw DirectProblem(String((result.stderr.isEmpty ? "the shortcut failed." : result.stderr).prefix(300)), mayHaveHappened: true) }
@@ -421,17 +421,27 @@ final class Agenda {
 
 /// Apple Notes has no other door than AppleScript. The words travel as arguments, never inside the script.
 enum Notes {
-    static let adding = """
+    /// macOS takes accented letters apart on the way to a script; this puts them together again.
+    private static let whole = """
+    use framework "Foundation"
+    use scripting additions
+    on whole(t)
+      return (current application's NSString's stringWithString:t)'s precomposedStringWithCanonicalMapping() as text
+    end whole
+
+    """
+    static let adding = whole + """
     on run argv
+      set page to whole(item 1 of argv)
       tell application id "com.apple.Notes"
-        set made to make new note with properties {body:item 1 of argv}
+        set made to make new note with properties {body:page}
         return (id of made) & linefeed & (body of made)
       end tell
     end run
     """
-    static let finding = """
+    static let finding = whole + """
     on run argv
-      set wanted to item 1 of argv
+      set wanted to whole(item 1 of argv)
       set told to ""
       set shown to 0
       tell application id "com.apple.Notes"
@@ -452,12 +462,13 @@ enum Notes {
       return told
     end run
     """
-    static let removing = """
+    static let removing = whole + """
     on run argv
+      set expected to whole(item 2 of argv)
       tell application id "com.apple.Notes"
         set made to note id (item 1 of argv)
         considering case
-          if (body of made) is not (item 2 of argv) then error "changed"
+          if whole(body of made) of me is not expected then error "changed"
         end considering
         delete made
       end tell

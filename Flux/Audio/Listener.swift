@@ -9,12 +9,14 @@ final class Listener {
         /// What has been understood so far of the request being spoken.
         case words(String)
         /// A whole request, and when its last sound was heard.
-        case request(String, endedAt: Date)
+        case request(SecondEar.Reading, endedAt: Date)
         case failed(String)
     }
 
     private let recorder: Recorder
     private let speech: SpeechEngine
+    /// Asked at the end of each sentence, so a change in Settings counts from the next one.
+    var hearsTwice: @MainActor () -> Bool = { false }
 
     /// A recognizer and the line its words come out on. Each recording has its own, so two never mix.
     private struct Ear {
@@ -28,6 +30,14 @@ final class Listener {
     init(recorder: Recorder, speech: SpeechEngine) {
         self.recorder = recorder
         self.speech = speech
+    }
+
+    /// The sentence as macOS wrote it and, when that is worth it, as Whisper hears it.
+    func reading(_ words: String, of samples: [Float]) async -> SecondEar.Reading {
+        guard hearsTwice(), SecondEar.isNeeded(after: words) else { return .init(text: words) }
+        let second = await speech.hearAgain(samples)
+        Trace.mark("heard again: \(second ?? "nothing")")
+        return SecondEar.choose(words, second.map(HandsFree.restoringName))
     }
 
     private static func open(_ language: String?) async throws -> Ear {
@@ -139,9 +149,10 @@ final class Listener {
         /// Closes the words of `ear` and reports them. If the recognizer broke, the sound itself is read again.
         func report(_ current: Ear, endedAt: Date) async {
             current.relay.sink = nil
+            // Taken now: the microphone stays open, and what comes next is not part of this sentence.
+            let sound = recorder.isRecording(number) ? Array(recorder.samples(from: began).prefix(max(0, read - began))) : []
             var text = await current.live.finish()
             if await current.live.isBroken, recorder.isRecording(number) {
-                let sound = recorder.samples(from: began)
                 if !sound.isEmpty { text = (try? await LiveEar.transcribe(sound, language: language(), hints: AppSettings.shared.recognitionHints)) ?? text }
             }
             if let afterPause, afterPause < read, let expected = HandsFree.uncertainScroll(text),
@@ -157,7 +168,10 @@ final class Listener {
             text = HandsFree.restoringName(text)
             Trace.start("voice stopped", since: endedAt)
             Trace.mark("understood: \(text)")
-            event(text.isEmpty ? .words("") : .request(text, endedAt: endedAt))
+            guard !text.isEmpty else { return event(.words("")) }
+            let reading = await reading(text, of: sound)
+            guard !Task.isCancelled, keepsUnfinished() else { return }
+            event(.request(reading, endedAt: endedAt))
         }
 
         while !Task.isCancelled, recorder.isRecording(number), isOpen() {

@@ -52,6 +52,25 @@ import Testing
         for wrong in ["Ana", "a@b.c?bcc=d@e.f", "a@b.c, d@e.f", "a@b"] { #expect(Toolbox.mailAddress(to: wrong, subject: "", body: "") == nil) }
     }
 
+    /// "Automações" went out as "automac" and loose accents.
+    @Test func wordsReachAnotherProgramWhole() async throws {
+        let words = "Automações às três, ação e coração"
+        let heard = try await ProcessRunner.run("/bin/cat", [], timeout: 10, input: words)
+        #expect(heard.status == 0 && Array(heard.stdout.unicodeScalars) == Array(words.unicodeScalars))
+        // A program that does not read is no reason to stop.
+        #expect(try await ProcessRunner.run("/usr/bin/true", [], timeout: 10, input: String(repeating: words, count: 20_000)).status == 0)
+        let script = try #require(Notes.adding.components(separatedBy: "on run argv").first) + "on run argv\nreturn whole(item 1 of argv)\nend run"
+        let repaired = try await ProcessRunner.run("/usr/bin/osascript", ["-e", script, "--", words], timeout: 20)
+        #expect(Array(repaired.stdout.trimmingCharacters(in: .newlines).unicodeScalars) == Array(words.unicodeScalars), "\(repaired.stderr)")
+    }
+
+    @Test func shortcutsRunByIdentifier() {
+        let list = "Modo cinema (7A2E0C1B-0000-4A4A-8B8B-0123456789AB)\nLigar ar (sala) (11111111-2222-3333-4444-555555555555)\nAção à noite (99999999-2222-3333-4444-555555555555)\n"
+        #expect(SystemControl.identifier(of: "Ligar ar (sala)", in: list) == "11111111-2222-3333-4444-555555555555")
+        #expect(SystemControl.identifier(of: "acao a noite", in: list) == "99999999-2222-3333-4444-555555555555")
+        #expect(SystemControl.identifier(of: "Outro", in: list) == nil)
+    }
+
     @Test func aNoteIsTextAndNeverMarkup() {
         #expect(Notes.page(title: "Lista <1>", text: "pão & leite\n\novos") == "<div><b>Lista &lt;1&gt;</b></div><div>pão &amp; leite</div><div><br></div><div>ovos</div>")
     }

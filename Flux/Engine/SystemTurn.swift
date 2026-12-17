@@ -20,7 +20,7 @@ final class SystemTurn {
             return "The active workspace is WhatsApp. Use the current chat for pronouns, including 'ele', 'ela', 'dele', and 'dela'. Never ask which app. Never use a raw press for voice notes. The microphone records."
         }
         if T3Composer.isT3(toolbox.target?.bundleID) {
-            return "T3 Code is active. Use draft_message for dictation and send_draft only on an explicit request to send. Never press Return or a raw send, stop, or microphone button."
+            return "T3 Code is active, with a conversation between the user and a coding agent. To tell the agent something now or to leave it in its queue, use send_message with empty target and the whole message in value: Flux delivers it to the open conversation, and it waits in line while the agent works. Use draft_message to only write it, and send_draft for what is already written there. Never press Return or a raw send, queue, stop, or microphone button."
         }
         if ChatContext.assistantBundle(toolbox.target?.bundleID) {
             return "The active workspace has a chat editor. Use draft_message with empty target for dictation. Do not press Return."
@@ -33,7 +33,8 @@ final class SystemTurn {
         case edit(ChatContext.Edit)
         case ask(Dictated, String?)
         case startDictation
-        case submitT3
+        case submitT3(queued: Bool)
+        case sendT3(String)
         case write(String, ChatContext.Anchor?)
         case whereAmI
         case cancelled
@@ -53,9 +54,13 @@ final class SystemTurn {
             clearPendingReply()
             return .cancelled
         }
+        if T3Composer.isT3(active?.bundleID), let message = T3Composer.dictated(text) {
+            context.waitingForText = nil
+            return .sendT3(message)
+        }
         if T3Composer.requestsSend(text),
            T3Composer.isT3(active?.bundleID) || T3Composer.isT3(context.draft?.anchor.window.bundleID) {
-            return .submitT3
+            return .submitT3(queued: T3Composer.asksForQueue(text))
         }
         if let waiting = context.waitingForText {
             context.waitingForText = nil
@@ -104,8 +109,10 @@ final class SystemTurn {
         switch job {
         case .cancelled:
             return pt ? "Certo, parei." : "Stopped."
-        case .submitT3:
-            return try await submitT3(pt: pt)
+        case .submitT3(let queued):
+            return try await submitT3(queued: queued, pt: pt)
+        case .sendT3(let message):
+            return try await sendT3(message, pt: pt)
         case .whereAmI:
             guard let target = toolbox.target else { throw missing }
             if let chat = await toolbox.read()?.chatName {
@@ -192,31 +199,42 @@ final class SystemTurn {
         return nil
     }
 
-    private func submitT3(pt: Bool) async throws -> String {
-        let changed = TurnProblem(text: pt ? "Não enviei. O rascunho do T3 Code mudou, expirou ou está em outra conversa." : "Not sent. The T3 Code draft changed, expired or belongs to another conversation.")
-        guard let draft = context.draft, T3Composer.isT3(draft.anchor.window.bundleID),
-              T3Composer.isT3(toolbox.target?.bundleID), !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw TurnProblem(text: pt ? "Não encontrei um rascunho do Flux para enviar no T3 Code." : "I have no verified T3 Code draft to send.")
-        }
+    /// Sends what is written in T3 Code: what Flux dictated, or what the user typed there. The button comes first, because it also takes
+    /// along what was attached. When it cannot be told, or would do something else than asked, the text goes through T3 Code's command.
+    private func submitT3(queued: Bool = false, pt: Bool) async throws -> String {
+        let changed = TurnProblem(text: pt ? "Não enviei. O rascunho do T3 Code mudou ou está em outra conversa." : "Not sent. The T3 Code draft changed or belongs to another conversation.")
+        let empty = TurnProblem(text: pt ? "Não há nada escrito no T3 Code para enviar." : "There is nothing written in T3 Code to send.")
+        let doubtful = TurnProblem(text: pt ? "Não consegui confirmar o envio no T3 Code. Não repeti a ação." : "I could not confirm submission in T3 Code. I did not retry.")
+        guard T3Composer.isT3(toolbox.target?.bundleID) else { throw changed }
+        // A draft of Flux's is held to what it wrote; after a while, or without one, what is in the field is the user's.
+        let mine = context.draft.flatMap { T3Composer.isT3($0.anchor.window.bundleID) && Date().timeIntervalSince($0.anchor.date) < 180 ? $0 : nil }
+        var last: (anchor: ChatContext.Anchor, text: String, screen: Screen)?
         // T3 may swap the voice button for the arrow a moment after a paste.
         for delay in [0, 90, 210] {
             if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
             guard let screen = await toolbox.read(), let target = toolbox.target,
                   let (anchor, field) = ChatContext.editor(in: screen, window: target),
-                  draft.anchor.matches(anchor), field.value == draft.text else { throw changed }
+                  mine?.anchor.matches(anchor) ?? true, mine.map({ $0.text == field.value }) ?? true else { throw changed }
+            let text = field.value
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw empty }
+            // Pressed once already, and nobody saw it leave.
+            if let sent = context.unconfirmed, sent.text == text, sent.anchor.matches(anchor) { throw doubtful }
+            last = (anchor, text, screen)
             guard let (candidate, action) = T3Composer.button(in: screen, beside: field) else { continue }
+            if queued, action == .steer { break }
             // An edit or thread switch can be queued while the first snapshot is
             // being delivered. Use only the token from the second, stable reading.
             try await Task.sleep(for: .milliseconds(140))
             guard let fresh = await toolbox.read(), toolbox.target == target,
                   let (checked, input) = ChatContext.editor(in: fresh, window: target),
-                  draft.anchor.matches(checked), input.value == draft.text else { throw changed }
+                  anchor.matches(checked), input.value == text else { throw changed }
             guard let (button, currentAction) = T3Composer.button(in: fresh, beside: input),
                   currentAction == action, button.frame == candidate.frame else { continue }
             try Task.checkCancellation()
             // Consume the draft before dispatch. A delayed UI update or cancellation
             // cannot turn a second "envia" into another submission.
             context.draft = nil
+            context.unconfirmed = .init(anchor: anchor, text: text)
             written = nil
             let result = await toolbox.execute("press", ["row": .number(Double(button.row))], ordered: true)
             try Task.checkCancellation()
@@ -229,13 +247,57 @@ final class SystemTurn {
                       let (current, input) = ChatContext.editor(in: next, window: window),
                       anchor.matches(current) else { break }
                 if input.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    context.unconfirmed = nil
                     return action.reply(pt: pt)
                 }
-                if input.value != draft.text { break }
+                if input.value != text { break }
             }
-            throw TurnProblem(text: pt ? "Não consegui confirmar o envio no T3 Code. Não repeti a ação." : "I could not confirm submission in T3 Code. I did not retry.")
+            throw doubtful
         }
-        throw TurnProblem(text: pt ? "Não encontrei uma única seta de envio disponível no T3 Code. Mantive o rascunho." : "No unique send arrow was available in T3 Code. I kept the draft.")
+        let noArrow = TurnProblem(text: pt ? "Não encontrei uma única seta de envio disponível no T3 Code. Mantive o rascunho." : "No unique send arrow was available in T3 Code. I kept the draft.")
+        guard let last, !T3Composer.hasAttachments(last.screen), !T3Composer.isHeld(last.screen), let thread = T3Thread.id(in: last.screen.address) else { throw noArrow }
+        // The same words, in the same place, a moment later: then they are nobody's unfinished sentence.
+        try await Task.sleep(for: .milliseconds(140))
+        guard let fresh = await toolbox.read(), let target = toolbox.target, let (checked, input) = ChatContext.editor(in: fresh, window: target),
+              last.anchor.matches(checked), input.value == last.text, fresh.address == last.screen.address else { throw changed }
+        context.draft = nil
+        context.unconfirmed = .init(anchor: last.anchor, text: last.text)
+        written = nil
+        let delivery: T3Thread.Delivery
+        do { delivery = try await T3Thread.send(last.text, to: thread) }
+        catch T3Thread.Problem.unavailable {
+            context.unconfirmed = nil
+            throw noArrow
+        } catch T3Thread.Problem.unconfirmed { throw doubtful }
+        // It went out another way, so its copy leaves the field, unless somebody is writing there again.
+        if let now = await toolbox.read(), let window = toolbox.target, let (current, left) = ChatContext.editor(in: now, window: window),
+           last.anchor.matches(current), left.value == last.text {
+            _ = await toolbox.execute("type_text", ["row": .number(Double(left.row)), "text": .string(""), "replace": .bool(true)], ordered: true)
+            let after = await toolbox.read().flatMap { screen in toolbox.target.flatMap { ChatContext.editor(in: screen, window: $0) } }
+            guard after?.1.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true else {
+                return delivery.reply(pt: pt) + (pt ? " O texto continua no campo: apague antes de enviar outro." : " The text is still in the field: clear it before sending another.")
+            }
+        }
+        context.unconfirmed = nil
+        return delivery.reply(pt: pt)
+    }
+
+    /// Straight to the conversation on screen, whatever the button says and whatever is half written in the field.
+    private func sendT3(_ text: String, pt: Bool) async throws -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let screen = await toolbox.read(), T3Composer.isT3(toolbox.target?.bundleID) else {
+            throw TurnProblem(text: pt ? "Não encontrei a conversa no T3 Code. Não enviei nada." : "I could not find the T3 Code conversation. Nothing was sent.")
+        }
+        do {
+            guard let thread = T3Thread.id(in: screen.address) else { throw T3Thread.Problem.unavailable }
+            return try await T3Thread.send(text, to: thread).reply(pt: pt)
+        } catch T3Thread.Problem.unconfirmed {
+            throw TurnProblem(text: pt ? "Não consegui confirmar se a mensagem entrou no T3 Code. Confira antes de repetir." : "I could not confirm that T3 Code got the message. Check before repeating it.")
+        } catch T3Thread.Problem.unavailable {
+            // A new conversation, or one on another machine: written and sent by hand, as before.
+            _ = try await resume(.write(text, nil), pt: pt)
+            return try await submitT3(pt: pt)
+        }
     }
 
     private func writeEditor(_ text: String, expected: String, anchor: ChatContext.Anchor, replace: Bool, pt: Bool) async throws {
@@ -297,6 +359,14 @@ final class SystemTurn {
         lastCommand = nil
         lastSkill = nil
         lastChatApp = nil
+    }
+
+    /// Always on ended. What was being asked and any message to a person are forgotten; see `ChatContext.endSession`.
+    func endSession() {
+        context.endSession()
+        pendingReply = nil
+        verifiedDraft = nil
+        written = nil
     }
 
     func clearPendingReply() {
@@ -647,10 +717,10 @@ final class SystemTurn {
         let to = decision.target.isEmpty ? nil : decision.target
         let namedApp = Dictated.app(in: request)
         if namedApp == nil, decision.action == .send_draft, to == nil, T3Composer.isT3(toolbox.target?.bundleID) {
-            guard T3Composer.requestsSend(request) else {
+            guard T3Composer.requestsSend(request) || T3Composer.mayMeanSending(request) else {
                 throw TurnProblem(text: pt ? "Para enviar o rascunho no T3 Code, diga “envia”." : "Say “send” to submit the T3 Code draft.")
             }
-            return try await submitT3(pt: pt)
+            return try await submitT3(queued: request.lowercased().contains(/\b(?:fila|queued?)\b/), pt: pt)
         }
         let noChat = TurnProblem(text: pt ? "Não consegui conferir a conversa." : "I couldn't verify the conversation.")
         if namedApp == nil, decision.action == .draft_message, to == nil,
@@ -660,6 +730,12 @@ final class SystemTurn {
         if let namedApp {
             guard let bundle = AppIndex.shared.bundleID(for: namedApp.name) else { throw noChat }
             try await goTo(bundle, namedApp.name, pt)
+        }
+        if decision.action == .send_message, to == nil, T3Composer.isT3(toolbox.target?.bundleID) {
+            guard T3Composer.mayMeanSending(request) else {
+                throw TurnProblem(text: pt ? "Não enviei. Diga “manda” ou “coloca na fila” e a mensagem." : "Not sent. Say “send” or “queue” with the message.")
+            }
+            return try await sendT3(decision.value, pt: pt)
         }
         var screen = await toolbox.read()
         if screen.map(Self.isChat) != true, namedApp == nil, to != nil,

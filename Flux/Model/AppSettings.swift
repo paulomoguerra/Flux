@@ -110,11 +110,13 @@ enum SpokenLanguage: String, CaseIterable, Identifiable {
         switch self {
         case .portuguese: "Portuguese"
         case .english: "English"
-        case .both: "Both (detect)"
+        case .both: "Portuguese and English"
         }
     }
     /// The code recognizers are told, or nil to let them detect it.
     var code: String? { self == .both ? nil : rawValue }
+    /// The language Flux shows itself in. Someone who mixes the two is shown the one their Mac is in.
+    var isPortuguese: Bool { self == .portuguese || self == .both && Locale.preferredLanguages.first?.hasPrefix("pt") == true }
 }
 
 struct HotkeyChoice: Identifiable, Hashable {
@@ -262,13 +264,17 @@ final class AppSettings {
     /// The model that looks at pictures was once offered as a brain. It cannot follow orders, so macOS answers in its place.
     var usesSystemBrain: Bool { fastModel == SystemBrain.modelID || fastModel == Eyes.model }
     /// Something of ours sits in memory: Ollama's model, a downloaded recognizer or the voices. macOS looks after its own.
-    var hasModelsToLoad: Bool { (!structuredDecisions && !usesSystemBrain) || !hearsLive || speakReplies }
+    var hasModelsToLoad: Bool { (!structuredDecisions && !usesSystemBrain) || !hearsLive || hearsTwice || speakReplies }
     /// macOS listens and another brain answers. Nil when macOS does both.
     func modelsInUse(pt: Bool) -> String? {
         guard cloudFirst else { return nil }
         return pt ? "Ouve com o macOS e responde com o \(primaryName). Nada para carregar."
                   : "Listens with macOS and answers with \(primaryName). Nothing to load."
     }
+    /// macOS writes while the user speaks, and Whisper hears the whole sentence again for the words in the other language.
+    var hearsTwice: Bool { recognizer == .apple && spokenLanguage == .both }
+    /// The recognizer that has to be in memory.
+    var loadedRecognizer: String { hearsTwice ? SecondEar.repo : recognizer.rawValue }
     /// The recognizer built into macOS listens, word by word.
     var hearsLive: Bool { recognizer == .apple && !onlyMyVoice }
 

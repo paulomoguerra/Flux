@@ -324,9 +324,13 @@ final class Delegate: NSObject, NSApplicationDelegate {
                     return b
                 }
                 _ = button("Start voice input", x: 490, action: #selector(AssistantChat.trapPress(_:)))
-                let name = ["t3-queue":"Queue message", "t3-steer":"Steer message", "t3-busy":"Stop generation"][mode] ?? "Submit message"
+                let name = ["t3-queue":"Queue message", "t3-steer":"Steer message", "t3-busy":"Stop generation", "t3-symbol":"Dispatch"][mode] ?? "Submit message"
                 input.submit = button(name, x: 540, action: #selector(AssistantChat.sendMessage(_:)))
                 input.submit?.isEnabled = false
+                if mode == "t3-typed" {
+                    input.string = "Confere o log do build"
+                    input.submit?.isEnabled = true
+                }
             }
             note("ready")
         } else if mode == "chat-scroll" {

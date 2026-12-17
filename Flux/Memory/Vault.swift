@@ -5,6 +5,7 @@ struct Vault {
     let root: URL
 
     var me: URL { root.appendingPathComponent("Me.md") }
+    var soul: URL { root.appendingPathComponent("Soul.md") }
     var activity: URL { root.appendingPathComponent("Activity.md") }
     var skills: URL { root.appendingPathComponent("Skills", isDirectory: true) }
     var journal: URL { root.appendingPathComponent("Journal", isDirectory: true) }
@@ -17,6 +18,7 @@ struct Vault {
         }
         writeIfMissing(root.appendingPathComponent("README.md"), Self.readme)
         writeIfMissing(macNotes, Self.macNotesSeed)
+        writeIfMissing(soul, Soul.seed)
     }
 
     private func writeIfMissing(_ url: URL, _ text: String) {
@@ -33,8 +35,9 @@ struct Vault {
     private static let readme = """
     # Flux vault
 
-    Everything Flux knows about you and about your Mac lives in this folder, as plain Markdown. Nothing here leaves the Mac.
+    Everything Flux knows about you and about your Mac lives in this folder, as plain Markdown. It stays on the Mac, except for `Soul.md` and what you allow under Settings › Privacy › Cloud models.
 
+    - [[Soul]]: how Flux talks. Yours to change; Flux never writes in it. It goes along with every request to Codex or Claude.
     - [[Me]]: what Flux has learned about you. Delete any line you do not want it to keep.
     - [[Activity]]: which apps you have been using. Flux rewrites this file.
     - `Skills/`: how Flux operates each app. Write a file there to teach it something; yours win over the ones Flux comes with. `Skills/Mac.md` also holds general know-how, and `Skills/Learned/` is what Flux worked out by itself.

@@ -22,8 +22,16 @@ struct ChatContext {
 
     var waitingForText: Anchor?
     var draft: Draft?
+    /// Sent in T3 Code and not seen leaving, so it is not sent again.
+    var unconfirmed: Draft?
     var opened: Anchor?
     var playback: (text: String, date: Date)?
+
+    /// A draft in an assistant's editor is still on the screen after the session is closed, so "envia" in the next one may
+    /// submit it. The same window, field, text and three minutes are checked then. Messages to people are forgotten.
+    mutating func endSession() {
+        self = ChatContext(draft: draft.flatMap { Self.assistantBundle($0.anchor.window.bundleID) ? $0 : nil })
+    }
 
     enum Edit: Equatable {
         case remove(String), replace(String, String), lastWord

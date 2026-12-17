@@ -27,7 +27,7 @@ enum Headless {
             case "--approve": approvals = Int(value); index += 1
             case "--speak": speak = true
             case "--recognizer":
-                recognizer = value == "whisper" ? .whisperTurbo : .parakeet
+                recognizer = ["whisper": .whisperTurbo, "apple": .apple][value] ?? .parakeet
                 index += 1
             case "--meanwhile": meanwhile = value; index += 1
             case "--stop-after": stopAfter = Double(value); index += 1
@@ -74,6 +74,14 @@ enum Headless {
         if let at = arguments.firstIndex(of: "--eval"), at + 1 < arguments.count {
             Task {
                 await RecognizerEval.run(folder: arguments[at + 1])
+                exit(0)
+            }
+            RunLoop.main.run()
+        }
+
+        if let at = arguments.firstIndex(of: "--eval-make"), at + 1 < arguments.count {
+            Task {
+                await RecognizerEval.make(folder: arguments[at + 1])
                 exit(0)
             }
             RunLoop.main.run()

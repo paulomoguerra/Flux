@@ -93,6 +93,14 @@ enum Speechify {
         "button", "app", "there", "here", "right", "looks", "like", "currently",
     ]
 
+    /// For someone who mixes the two: one plain Portuguese word is enough, since English sentences have none.
+    static func mixedLanguage(of text: String, fallback: Lang) -> Lang {
+        let words = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).split(whereSeparator: { !$0.isLetter }).map(String.init)
+        let shared: Set<String> = ["a", "as", "do", "no", "me", "e", "o"]
+        if words.contains(where: { portugueseWords.contains($0) && !englishWords.contains($0) && !shared.contains($0) }) { return .pt }
+        return language(of: text, fallback: fallback)
+    }
+
     /// Short phrases defeat statistical language detection, so common words vote first.
     static func language(of text: String, fallback: Lang) -> Lang {
         let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)

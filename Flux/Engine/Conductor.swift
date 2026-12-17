@@ -68,6 +68,8 @@ final class Conductor {
     @ObservationIgnored private var notices: Task<Void, Never>?
     @ObservationIgnored private let navigation = NavigationShortcut()
     @ObservationIgnored private var lastSubmitted = ""
+    /// Sentences lately heard in two ways, with the second.
+    @ObservationIgnored private var readings: [(text: String, other: String)] = []
     @ObservationIgnored private var sendingToCloud = false
     /// What Flux could not find how to do, in case the user says "descobre".
     @ObservationIgnored private var unsolved: (request: String, at: Date)?
@@ -198,6 +200,7 @@ final class Conductor {
             self?.watchEnded(window, request, ending)
         }
         onDemand.onProgress = { [weak self] text in self?.log(.action, text) }
+        listener.hearsTwice = { [weak self] in self?.settings.hearsTwice ?? false }
         bridge.onCall = { [weak self] name, args in self?.logCall(name, args) }
         bridge.start()
         codex.onCall = { [weak self] name, args in self?.logCall(name, args) }
@@ -260,7 +263,7 @@ final class Conductor {
         let voices = settings.speakReplies ? [settings.voicePT, settings.voiceEN] : []
         if settings.usesSystemBrain || settings.structuredDecisions {
             if !settings.structuredDecisions { SystemBrain.prewarm() }
-            await speech.warmUp(voices: voices, recognizerRepo: settings.recognizer.rawValue)
+            await speech.warmUp(voices: voices, recognizerRepo: settings.loadedRecognizer)
             await refreshStatus()
             return
         }
@@ -268,7 +271,7 @@ final class Conductor {
         let model = settings.fastModel
         let keepAlive = fastKeepAlive
         async let brain: Void? = try? ollama.preload(model: model, keepAlive: keepAlive, contextSize: BrainConfig.fastContext)
-        async let voice: Void = speech.warmUp(voices: voices, recognizerRepo: settings.recognizer.rawValue)
+        async let voice: Void = speech.warmUp(voices: voices, recognizerRepo: settings.loadedRecognizer)
         _ = await (brain, voice)
         await primeFastBrain()
         await refreshStatus()
@@ -406,6 +409,8 @@ final class Conductor {
             pressedAt = Date()
             let early = Early()
             self.early = early
+            // Read from disk while the user talks, so it is there for the end of the sentence.
+            if settings.hearsTwice { Task { try? await speech.load(recognizerRepo: SecondEar.repo, voice: false) } }
             if settings.hearsLive {
                 hearing = ""
                 prefetchScreen()
@@ -496,7 +501,9 @@ final class Conductor {
                 let rawText = if let live { live } else {
                     try await speech.transcribe(samples, recognizerRepo: settings.recognizer.rawValue, language: settings.spokenLanguage.code)
                 }
-                let text = settings.dictionary.applying(to: rawText)
+                // Dropped while it was being written: the second look is not worth starting.
+                guard !Task.isCancelled else { return }
+                let text = spelled(await listener.reading(rawText, of: samples))
                 hearing = ""
                 Diagnostics.record(.transcription, text.isEmpty ? .rejected : .ok, operation: "voice", count: text.count)
                 Trace.mark("transcribed: \(text)")
@@ -1031,7 +1038,8 @@ final class Conductor {
         switch settings.spokenLanguage {
         case .portuguese: .pt
         case .english: .en
-        case .both: Speechify.language(of: text, fallback: lang)
+        // English words in a sentence do not make it English: "faz o deploy da landing page".
+        case .both: Speechify.mixedLanguage(of: text, fallback: lang)
         }
     }
 
@@ -1072,7 +1080,7 @@ final class Conductor {
         conversing = false
         resetLiveContext()
         Diagnostics.record(.session, .ok, operation: "stop")
-        systemTurn.clearPendingReply()
+        systemTurn.endSession()
         typing = false
         conversation?.cancel()
         conversation = nil
@@ -1139,14 +1147,27 @@ final class Conductor {
             understood(words, early)
         case .failed(let reason):
             endConversation("Always on ended: \(reason).")
-        case .request(let text, let endedAt):
-            Diagnostics.record(.transcription, .ok, operation: "apple", since: endedAt, count: text.count)
+        case .request(let reading, let endedAt):
+            Diagnostics.record(.transcription, .ok, operation: "apple", since: endedAt, count: reading.text.count)
             hearing = ""
             lastUse = Date()
             let started = early
             early = Early()
-            take(settings.dictionary.applying(to: text), endedAt: endedAt, started: started)
+            take(spelled(reading), endedAt: endedAt, started: started)
         }
+    }
+
+    /// The words with the user's own spelling. The other reading is kept for the brain that answers.
+    private func spelled(_ reading: SecondEar.Reading) -> String {
+        let text = settings.dictionary.applying(to: reading.text)
+        if let other = reading.other { readings = (readings + [(text, settings.dictionary.applying(to: other))]).suffix(6) }
+        return text
+    }
+
+    /// Two recognizers rarely miss the same word, so the brain is shown both.
+    private func alsoHeard(_ text: String) -> String {
+        guard let other = readings.last(where: { $0.text == text || text.count > 12 && $0.text.contains(text) })?.other else { return "" }
+        return "\nAnother recognizer wrote the same words as: “\(other)”."
     }
 
     private func take(_ text: String, endedAt: Date, started: Early) {
@@ -1234,7 +1255,7 @@ final class Conductor {
             let text: String
             do {
                 let raw = try await speech.transcribe(samples, recognizerRepo: settings.recognizer.rawValue, language: settings.spokenLanguage.code)
-                text = settings.dictionary.applying(to: raw)
+                text = spelled(await listener.reading(raw, of: samples))
                 Diagnostics.record(.transcription, text.isEmpty ? .rejected : .ok, operation: "voice", count: text.count)
                 Trace.mark("transcribed: \(text)")
             } catch {
@@ -1865,7 +1886,7 @@ final class Conductor {
         onlyListened = false
         toolbox.takesAdditions = true
         defer { toolbox.takesAdditions = false }
-        let result = await onDemand.run(task: text, lang: lang, kind: .conversation(background: background(for: text, brain: brain) + (already.isEmpty ? "" : "\nAlready done, do not repeat: \(already)") + (learning ? "\nFlux did not know how to do this. Find the way and do it; the steps that work are kept for next time. If you do not manage, end your message with \(Mind.gaveUp)." : "")), provider: brain, decide: decide)
+        let result = await onDemand.run(task: text, lang: lang, kind: .conversation(background: background(for: text, brain: brain) + alsoHeard(text) + (already.isEmpty ? "" : "\nAlready done, do not repeat: \(already)") + (learning ? "\nFlux did not know how to do this. Find the way and do it; the steps that work are kept for next time. If you do not manage, end your message with \(Mind.gaveUp)." : "")), provider: brain, decide: decide)
         if Task.isCancelled {
             mind.endTurn(reply: "", completed: false)
             return
@@ -1919,7 +1940,8 @@ final class Conductor {
         formatter.dateFormat = "EEEE d MMMM yyyy, HH:mm"
         let who = settings.userName.isEmpty ? "the user" : settings.userName
         let app = toolbox.target?.appName ?? lastExternalApp?.localizedName
-        let now = "Now: \(formatter.string(from: Date())). " + systemTurn.workspaceHint()
+        let soul = brain == .local ? "" : mind.soul
+        let now = (soul.isEmpty ? "" : soul + "\n") + "Now: \(formatter.string(from: Date())). " + systemTurn.workspaceHint()
         guard brain == .local || settings.shareContext else { return now }
         var lines = [
             "\(now) The user is working in: \(app ?? "nothing in particular").",

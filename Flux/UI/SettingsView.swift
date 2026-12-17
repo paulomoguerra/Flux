@@ -48,7 +48,7 @@ struct SettingsView: View {
     @State private var checking = false
 
     private var settings: AppSettings { conductor.settings }
-    private var pt: Bool { settings.spokenLanguage == .portuguese }
+    private var pt: Bool { settings.spokenLanguage.isPortuguese }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -337,7 +337,7 @@ private struct VoicePane: View {
                 Picker(pt ? "Idioma da fala" : "Spoken language", selection: $settings.spokenLanguage) {
                     Text("Português").tag(SpokenLanguage.portuguese)
                     Text("English").tag(SpokenLanguage.english)
-                    Text(pt ? "Detectar automaticamente" : "Detect automatically").tag(SpokenLanguage.both)
+                    Text(pt ? "Português e inglês" : "Portuguese and English").tag(SpokenLanguage.both)
                 }
                 Picker(pt ? "Reconhecimento" : "Speech recognition", selection: $settings.recognizer) {
                     ForEach(SpeechRecognizer.allCases) {
@@ -347,7 +347,9 @@ private struct VoicePane: View {
             } header: {
                 Text(pt ? "Entrada de voz" : "Voice input")
             } footer: {
-                Hint(settings.hearsLive
+                Hint(settings.hearsTwice
+                     ? (pt ? "Para quem fala os dois juntos. A pílula mostra a transcrição enquanto você fala e, no fim da frase, o Whisper ouve de novo no Mac e acerta as palavras em inglês. Ocupa cerca de 1,6 GB de memória enquanto você usa e baixa 1,5 GB na primeira vez." : "For mixing the two. Live transcription appears in the pill, and at the end of each sentence Whisper hears it again on this Mac and gets the other language right. It takes about 1.6 GB of memory while in use and downloads 1.5 GB the first time.")
+                     : settings.hearsLive
                      ? (pt ? "A pílula mostra a transcrição enquanto você fala. Use o dicionário para melhorar nomes e expressões." : "Live transcription appears in the pill. Use the dictionary to improve names and phrases.")
                      : (pt ? "A transcrição começa quando você termina de falar." : "Transcription begins when you finish speaking."))
             }

@@ -1,4 +1,5 @@
 #if DEBUG
+import AVFoundation
 import Foundation
 
 /// Debug builds only. Compares recognizers on a folder of recordings:
@@ -28,12 +29,14 @@ enum RecognizerEval {
             (SpeechRecognizer.whisperTurbo.rawValue, "pt")
         ]
         print("\(items.count) recordings")
+        // FLUX_HINTS="commit,push": other words for the recognizer in macOS to expect.
+        AppIndex.shared.refresh()
+        let hints = ProcessInfo.processInfo.environment["FLUX_HINTS"].map { $0.split(separator: ",").map(String.init) } ?? AppIndex.shared.hints
         for (repo, language) in configurations {
             let engine = SpeechEngine()
             let apple = repo == SpeechRecognizer.apple.rawValue
-            if apple { AppIndex.shared.refresh() }
             func hear(_ samples: [Float]) async -> String {
-                if apple { return (try? await LiveEar.transcribe(samples, language: language, hints: AppIndex.shared.hints)) ?? "" }
+                if apple { return (try? await LiveEar.transcribe(samples, language: language, hints: hints)) ?? "" }
                 return (try? await engine.transcribe(samples, recognizerRepo: repo, language: language)) ?? ""
             }
             _ = await hear([Float](repeating: 0, count: 16_000))
@@ -60,6 +63,31 @@ enum RecognizerEval {
             if ProcessInfo.processInfo.environment["FLUX_EVAL_MISSES"] != nil { misses.forEach { print($0) } }
             await engine.unload()
         }
+    }
+
+    /// `--eval-make <folder>` reads `phrases.txt` and writes one recording for each voice, with the manifest, without any sound in the room.
+    static func make(folder: String) async {
+        let root = URL(fileURLWithPath: (folder as NSString).expandingTildeInPath)
+        guard let phrases = try? String(contentsOf: root.appendingPathComponent("phrases.txt"), encoding: .utf8).split(separator: "\n").map(String.init) else { return print("No phrases.txt") }
+        let engine = SpeechEngine()
+        var manifest = ""
+        for voice in ["pm_alex", "pf_dora", "pm_santa"] {
+            for (index, phrase) in phrases.enumerated() {
+                guard let samples = try? await engine.synthesize(phrase, voice: voice), !samples.isEmpty,
+                      let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false),
+                      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count + 12_000)) else { continue }
+                // A recording does not end on its last letter.
+                let padded = [Float](repeating: 0, count: 6_000) + samples + [Float](repeating: 0, count: 6_000)
+                buffer.frameLength = AVAudioFrameCount(padded.count)
+                for (at, sample) in padded.enumerated() { buffer.floatChannelData![0][at] = sample }
+                let name = String(format: "%02d-%@.wav", index, voice)
+                guard let file = try? AVAudioFile(forWriting: root.appendingPathComponent(name), settings: format.settings) else { continue }
+                try? file.write(from: buffer)
+                manifest += "\(name)\t\(phrase)\n"
+            }
+        }
+        try? manifest.write(to: root.appendingPathComponent("manifest.tsv"), atomically: true, encoding: .utf8)
+        print("\(manifest.split(separator: "\n").count) recordings")
     }
 
     static func words(_ text: String) -> [String] {

@@ -89,6 +89,21 @@ actor SpeechEngine {
         return Self.looksForeign(retry) ? "" : retry
     }
 
+    /// Whisper's reading of a whole sentence in whatever mix of languages it is, or nil when it has none.
+    func hearAgain(_ samples: [Float]) async -> String? {
+        let seconds = Double(samples.count) / Recorder.sampleRate
+        guard seconds > 0.4, seconds < 60 else { return nil }
+        func isReady() -> Bool { recognizer != nil && recognizerRepo == SecondEar.repo }
+        // The first time it has to be downloaded. Nobody waits for that: the sentence goes on as macOS wrote it.
+        if !isReady() {
+            Task { try? await load(recognizerRepo: SecondEar.repo, voice: false) }
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !isReady(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(40)) }
+            guard isReady() else { return nil }
+        }
+        return try? await transcribe(samples, recognizerRepo: SecondEar.repo)
+    }
+
     /// A low-set or distant microphone gives recognizers a faint signal, and they miss words in it.
     /// Raises quiet audio until its loudest point is near full scale, at most twelvefold.
     static func leveled(_ samples: [Float]) -> [Float] {

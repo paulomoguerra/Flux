@@ -94,7 +94,7 @@ extension Conductor {
     }
 
     /// The interface follows the language the user speaks to Flux.
-    var inPortuguese: Bool { settings.spokenLanguage == .portuguese }
+    var inPortuguese: Bool { settings.spokenLanguage.isPortuguese }
 
     var loadSummary: String {
         let pt = inPortuguese
@@ -102,6 +102,13 @@ extension Conductor {
             return settings.modelsInUse(pt: pt) ?? SystemBrain.problem
                 ?? (pt ? "Ouve e pensa com os modelos do macOS. Nada para carregar."
                        : "Listens and thinks with the models in macOS. Nothing to load.")
+        }
+        // Only the voice is ours to load; the brain is elsewhere.
+        if settings.structuredDecisions || settings.usesSystemBrain {
+            let state = if isWarming { pt ? "Carregando a voz…" : "Loading speech…" }
+                else if status.speechLoaded { pt ? "Reconhecimento de voz carregado" : "Speech loaded" }
+                else { pt ? "A voz carrega quando você falar" : "Speech loads when you talk" }
+            return status.speechLoaded ? state + " · " + status.memory(pt: pt) : state
         }
         let state = if isWarming { pt ? "Carregando…" : "Loading…" }
             else if status.fastModelLoaded { pt ? "Modelo rápido carregado" : "Fast model loaded" }

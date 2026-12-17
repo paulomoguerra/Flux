@@ -10,7 +10,7 @@ struct DictionaryPreferences: View {
     @State private var error: String?
     @FocusState private var focusWord: Bool
 
-    private var pt: Bool { settings.spokenLanguage == .portuguese }
+    private var pt: Bool { settings.spokenLanguage.isPortuguese }
 
     private var words: [VoiceDictionary.Entry] {
         settings.dictionary.entries.filter { entry in

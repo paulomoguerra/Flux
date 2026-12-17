@@ -12,6 +12,8 @@ Flux is a voice assistant for Apple Silicon Macs. Hold a shortcut to speak in Po
 2. Say **“Ativa as automações.”** Check the draft in the editor.
 3. Say **“Envia.”** Flux checks the same window, thread, field and text before pressing the submit arrow. It distinguishes submitting a message, queuing it and steering a task. The draft expires after three minutes.
 
+In one breath: **“Coloca na fila: revisa os testes”** or **“Manda ele revisar os testes.”** Flux delivers those through T3 Code’s own command (`t3 thread send`) to the conversation on screen, so it does not matter what the button looks like. An idle agent starts, and a busy one gets the message next. “Envia” and “Coloca na fila” also send what you typed there yourself.
+
 Try this first in a disposable chat. A successful submission can start work in the receiving app.
 
 <p align="center"><img src="docs/screens/rest.png" width="175" alt="Idle Flux panel with Listen, expand and close controls"> &nbsp; <img src="docs/screens/feedback.png" width="374" alt="Expanded panel showing the recognized question and its answer"></p>
@@ -32,6 +34,7 @@ Try this first in a disposable chat. A successful submission can start work in t
 | “E coloca a data também.” / “Mas não envia ainda.” | Said while a model works, it joins that job. Nothing is sent while an addition is unread, and a message changed this way stays as a draft. |
 | “Desfaz tudo.” | Each thing the last task changed is still as Flux left it. It then says what stayed and what has no way back. |
 | “Marca dentista quinta às 15h.” / “O que eu tenho amanhã?” | The calendar confirmed the event. Also reminders, notes, an e-mail draft that is never sent, and the text of a public page. With Codex or Claude. |
+| “Revisa o pull request e faz o deploy da landing page.” | English words inside Portuguese, with the voice set to Portuguese and English. Whisper hears the sentence again on the Mac, and Codex or Claude gets both readings. |
 | “Deixa a sala pronta pra ver um filme.” | One of your Shortcuts plainly does that. One that sends, deletes or buys runs only when you asked for it. |
 | “Onde paramos?” | Local task history contains a relevant request and outcome. |
 
@@ -55,9 +58,10 @@ Install [Cua Driver](https://cua.ai/driver) for desktop control. Grant the drive
 
 ## Choose how to run it
 
-- **Speech** — Choose live macOS transcription, Parakeet or Whisper Large v3 Turbo. The local models download weights on first use. Spoken replies in Portuguese use `espeak-ng`. The separate Claude Code dictation option sends speech to Anthropic.
+- **Speech** — Choose live macOS transcription, Parakeet or Whisper Large v3 Turbo. The local models download weights on first use. Spoken replies in Portuguese use `espeak-ng`. **Portuguese and English** adds a second pass with Whisper at the end of each sentence: about 0.4 s more and 1.6 GB of memory while in use. The separate Claude Code dictation option sends speech to Anthropic.
 - **Decisions** — Use the macOS model or a local Ollama model. For cloud assistance, sign in to the Claude Code or Codex CLI and select it in Settings. The optional Decisions API has separate billing.
 - **Desktop** — Cua Driver inspects the active window and operates controls. Optional local visual pointing uses the Ollama model `qwen3-vl:2b-instruct`.
+- **Personality** — `~/FluxVault/Soul.md` says how Flux talks with Codex or Claude: tone, humor, when to disagree. Edit it and the next request follows it, or leave it empty to turn it off. It changes the manner and never the rules. It goes along with every request, so put nothing private in it.
 - **Memory** — Flux remembers facts you tell it and routines that worked. The conversation journal and app activity are off until you turn them on. These are plain files on your Mac, most of them Markdown in `~/FluxVault`, and you can turn each one off in Settings. Recent tasks are kept in memory while Flux is open.
 
 ## Privacy
