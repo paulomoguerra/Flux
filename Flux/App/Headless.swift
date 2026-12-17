@@ -15,6 +15,7 @@ enum Headless {
         var recognizer = SpeechRecognizer.parakeet
         var roundTrips: [String] = []
         var stopAfter: Double?
+        var meanwhile: String?
         while index < arguments.count {
             let flag = arguments[index]
             let value = index + 1 < arguments.count ? arguments[index + 1] : ""
@@ -28,6 +29,7 @@ enum Headless {
             case "--recognizer":
                 recognizer = value == "whisper" ? .whisperTurbo : .parakeet
                 index += 1
+            case "--meanwhile": meanwhile = value; index += 1
             case "--stop-after": stopAfter = Double(value); index += 1
             case "--brain":
                 brain = ["claude": .claudeCode, "codex": .codex, "local": .local][value]
@@ -172,13 +174,18 @@ enum Headless {
                     Trace.start("text input")
                     conductor.submit(input.value)
                 }
+                if let words = meanwhile {
+                    meanwhile = nil
+                    while conductor.phase.isBusy, !conductor.takesAdditions { try? await Task.sleep(for: .milliseconds(20)) }
+                    conductor.submit(words)
+                }
                 if let stopAfter {
                     try? await Task.sleep(for: .seconds(stopAfter))
                     conductor.stopEverything()
                     print("— stop pressed after \(stopAfter)s")
                 }
                 try? await Task.sleep(for: .milliseconds(300))
-                while conductor.phase.isBusy {
+                while conductor.phase.isBusy || arguments.contains("--watch") && conductor.isWatching {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
                 flush()

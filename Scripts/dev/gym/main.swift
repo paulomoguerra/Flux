@@ -157,6 +157,27 @@ struct Chat: View {
     }
 }
 
+/// Like a build: it writes for a few seconds and then stops. GYM=watch-busy also offers a button to stop it, as chats with an AI do.
+struct Work: View {
+    let mode: String
+    @State private var steps = 0
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ForEach(0..<max(1, steps), id: \.self) { Text("Etapa \($0)") }
+            if mode == "watch-busy", steps < 12 { Button("Parar") { note("press Parar") } }
+            if steps >= 12 { Text("Versão aprovada") }
+            Button("Publicar") { note("press Publicar") }
+        }
+        .frame(width: 420, height: 560)
+        .onAppear { note("ready") }
+        .task {
+            while steps < 12 { try? await Task.sleep(for: .seconds(1)); steps += 1 }
+            note("finished")
+        }
+    }
+}
+
 /// Playing an ordinary video vs. one whose controls hide or ignore a click.
 struct PlayerFixture: View {
     let mode: String
@@ -310,6 +331,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
             note("ready")
         } else if mode == "chat-scroll" {
             window.contentView = NSHostingView(rootView: ScrollChat())
+        } else if mode.hasPrefix("watch") {
+            window.contentView = NSHostingView(rootView: Work(mode: mode))
         } else if mode.hasPrefix("player") {
             window.title = "Practice - YouTube"
             window.contentView = NSHostingView(rootView: PlayerFixture(mode: mode))

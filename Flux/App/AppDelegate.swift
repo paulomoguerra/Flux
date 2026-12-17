@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = conductor.settings.talkShortcut
             _ = conductor.settings.recordingShortcut
             _ = conductor.conversing
+            _ = conductor.watching
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.pill.update()
@@ -129,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Toolbox.onlyApp != nil { return }
         #endif
         let settings = conductor.settings
-        let wanted = (shortcut: settings.talkShortcut, paused: settings.recordingShortcut, escape: conductor.conversing && !settings.talkShortcut.isEscape, session: conductor.conversing)
+        let wanted = (shortcut: settings.talkShortcut, paused: settings.recordingShortcut, escape: (conductor.conversing || conductor.watching) && !settings.talkShortcut.isEscape, session: conductor.conversing)
         if let registered, registered == wanted { return }
         registered = wanted
 

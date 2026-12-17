@@ -135,7 +135,7 @@ struct SessionPill: View {
                 .tint(Ink.accent)
         }
         .task(id: conductor.feedback?.id) {
-            guard let reply = conductor.feedback else { return }
+            guard let reply = conductor.feedback, !reply.stays else { return }
             // Counted from the reply, so a pill brought back later does not open on an old answer.
             let left = PillStage.readingTime(reply.text) - Date().timeIntervalSince(reply.time)
             do { try await Task.sleep(for: .seconds(max(0, left))) } catch { return }

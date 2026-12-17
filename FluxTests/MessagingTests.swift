@@ -112,4 +112,16 @@ import Testing
         #expect(SafetyGate.isRisky(label: call) && SafetyGate.asks("liga pro Murilo", for: call) && !SafetyGate.asks("abre a conversa com o Murilo", for: call))
         #expect(!SafetyGate.asks("liga a luz da sala", for: call) && !SafetyGate.asks("clica em vídeo", for: "Iniciar ligação de vídeo com Murilo Campos"))
     }
+
+    /// These four ways of not opening a conversation were all logged as "other", so the log could not tell them apart.
+    @Test(arguments: [
+        ("Procurei “Ana” no WhatsApp e não achei.", "missing"), ("I looked for “Ana” in WhatsApp and did not find it.", "missing"),
+        ("Não achei o texto para enviar.", "missing"), ("I couldn't find the draft to send.", "missing"),
+        ("Achei mais de uma conversa: Ana Prado, Ana Souza. Diga o nome completo ou abra a certa.", "ambiguous"),
+        ("There is more than one: Ana Prado, Ana Souza. Say the full name or open the right one.", "ambiguous"),
+        ("Cliquei em Ana, mas a conversa não abriu.", "no_effect"), ("I clicked Ana, but the conversation did not open.", "no_effect"),
+        ("Não consegui confirmar que a conversa é com Ana. Não escrevi nada.", "unverified"),
+        ("Could not type: the requested field is no longer available.", "no_field"),
+    ])
+    func whyAConversationDidNotOpenIsLogged(said: String, code: String) { #expect(Diagnostics.reason(said) == code) }
 }

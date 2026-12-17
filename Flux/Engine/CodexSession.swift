@@ -250,6 +250,7 @@ final class CodexSession {
             if outcome.declined { active.outcome = .failure(AgentStop.declined) }
             var items = [["type":"inputText", "text":outcome.text]]
             if let image = outcome.imageBase64 { items.append(["type":"inputImage","imageUrl":"data:image/png;base64," + image]) }
+            if let added = outcome.addition { items.append(["type":"inputText", "text":self.toolbox.told(added)]) }
             try? self.write(["id":id, "result":["success":!Toolbox.isFailure(outcome.text) && !outcome.declined, "contentItems":items] as [String:Any]])
         }
     }

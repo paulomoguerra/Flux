@@ -24,6 +24,9 @@ Try this first in a disposable chat. A successful submission can start work in t
 | “Mais um pouco.” | The preceding scroll was verified in this window within 15 seconds. |
 | “Não, troca 10 por 11.” | The original draft still matches and the edit has a single interpretation. |
 | “Sobre o que é essa matéria?” then “E a Siri?” | The same document is open. Flux reads it again for the follow-up. |
+| “Me avisa quando terminar.” / “Quando terminar, clica em Publicar.” | The window in front stopped changing. Flux reads its text only on the Mac, for up to 2 hours, and cannot tell success from failure. |
+| “E coloca a data também.” / “Mas não envia ainda.” | Said while a model works, it joins that job. Nothing is sent while an addition is unread, and a message changed this way stays as a draft. |
+| “Desfaz tudo.” | Each thing the last task changed is still as Flux left it. It then says what stayed and what has no way back. |
 | “Onde paramos?” | Local task history contains a relevant request and outcome. |
 
 The app also supports named buttons, browser tabs, voice notes, video controls, personal spelling corrections and reusable local routines. Coverage varies with what each app exposes through Accessibility.
@@ -58,6 +61,7 @@ Install [Cua Driver](https://cua.ai/driver) for desktop control. Grant the drive
 - **Anonymous usage data, optional.** You can turn on **Share anonymous usage data** in Settings › Privacy to help improve Flux. It sends which features and kinds of action Flux used, which AI you chose (local, Claude or Codex), whether it worked, an error code, the time it took, and the Flux and macOS versions. It never sends what you say or write, names of people, names of the apps Flux acted on, screens or files. An identifier made at each launch groups one session and is never saved, so sessions cannot be linked to each other. The [receiver](server) refuses anything that does not have the shape of a code, does not store IP addresses, and deletes the data after 90 days. It runs on Vercel and Neon, which handle the connection like any web host. Turning the switch off stops it at once and discards what was waiting.
 - **On your Mac.** Facts you tell Flux and routines it learns are kept by default, only on this Mac. The journal, app activity and the technical log are off by default. The technical log holds only event types, counts, durations and status codes, for 14 days. Turning it off deletes it.
 - **The tools it starts.** Cua Driver sends usage reports to its makers by default. Flux turns them off with `cua-driver telemetry disable` the first time it connects. This applies to every app that uses the driver on your Mac. If you turned the reports on yourself with `cua-driver telemetry enable`, Flux leaves your choice alone. Flux also starts Claude Code and Codex with their analytics off.
+- **Watching a window.** When you ask Flux to tell you about a window, it reads that window's text every few seconds until it happens, you say “para de vigiar”, or 2 hours pass. The text stays in memory on your Mac and goes to no model.
 - **What leaves your Mac.** Only what your choices send. If you pick Claude Code, Codex or the Decisions API, that provider receives your request and what it needs from the screen, such as interface labels, screenshots or article excerpts, under its own terms. Sharing memories and earlier conversation is a separate setting, off by default. Web searches you ask for open in your browser. Local speech models are downloaded from Hugging Face on first use.
 
 ## Before enabling continuous listening

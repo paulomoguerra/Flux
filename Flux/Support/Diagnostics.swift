@@ -68,7 +68,9 @@ enum Diagnostics {
             ("ja ha um texto", "busy"), ("already a draft", "busy"), ("recus", "refused"), ("refus", "refused"), ("bloquead", "blocked"), ("blocked", "blocked"), ("stale", "stale_element"),
             ("tempo", "timeout"), ("timeout", "timeout"), ("timed out", "timeout"), ("did not answer", "timeout"),
             ("app_not_installed", "app_not_installed"), ("nao se moveu", "stationary"), ("mudou", "changed"),
-            ("expired", "expired"), ("expirou", "expired"), ("nao encontrei", "missing"), ("nao consegui conferir", "unverified"),
+            ("expired", "expired"), ("expirou", "expired"), ("nao encontrei", "missing"), ("nao achei", "missing"),
+            ("did not find", "missing"), ("could not find", "missing"), ("couldn't find", "missing"), ("nao abriu", "no_effect"), ("did not open", "no_effect"),
+            ("mais de uma", "ambiguous"), ("more than one", "ambiguous"), ("nao consegui conferir", "unverified"),
             ("nao consegui confirmar", "unverified"), ("nao confirmou", "unverified"), ("ambiguous", "ambiguous"),
             ("field", "no_field"), ("window", "no_window"), ("network", "network"), ("microphone", "microphone"),
             ("permission", "no_permission"), ("conexao", "network"), ("interromp", "cancelled")

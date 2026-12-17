@@ -81,6 +81,21 @@ import Foundation
         bridge.shut()
     }
 
+    /// Calls arrive over a socket, outside the turn's task, and were logged as turn 0.
+    @Test @MainActor func aCallThroughTheBridgeBelongsToTheTurnThatOpenedIt() async {
+        let bridge = BridgeServer(toolbox: Toolbox())
+        var turns: [Int] = []
+        bridge.onCall = { _, _ in turns.append(Diagnostics.turn) }
+        for turn in [7, 8] {
+            Diagnostics.$turn.withValue(turn) { bridge.isOpen = true }
+            // No such row: refused before any app is reached.
+            _ = await bridge.handle(.init(method: "POST", path: "/call", headers: ["x-flux-token": bridge.token, "x-flux-launch": bridge.launchID],
+                                          body: Data(#"{"name":"press","arguments":{"row":3}}"#.utf8)))
+            bridge.isOpen = false
+        }
+        #expect(turns == [7, 8])
+    }
+
     @Test func anUnverifiedSendIsNeverRetriedAsReturn() {
         var delivery = ActionLedger.Delivery()
         let response: [String: Any] = ["effect":"unverifiable","escalation":["target":"foreground","reason":"effect_unconfirmed"]]
@@ -97,7 +112,7 @@ import Foundation
 
     @Test @MainActor func readingAloneCannotJustifyAnActionClaim() async {
         let tools = Toolbox()
-        tools.request = "Clica em Enviar"
+        tools.startTask("Clica em Enviar")
         _ = await tools.execute("find", [:])
         for claim in ["Enviei.", "Pronto!", "Já cliquei em Enviar.", "A mensagem foi enviada.", "I clicked Send."] {
             #expect(tools.unsupportedClaim(claim, for: tools.request))

@@ -183,7 +183,7 @@ final class Agent {
         let tools = Toolbox.schemas(includeDelegate: config.includeDelegate)
         let toolNames = Set(tools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
 
-        for _ in 0..<config.maxSteps {
+        for step in 0..<config.maxSteps {
             try Task.checkCancellation()
             var content = ""
             var calls: [ToolCall] = []
@@ -266,7 +266,7 @@ final class Agent {
             }
             usedTools = true
 
-            var screenshots: [String] = []
+            var screenshots: [String] = [], added: [String] = []
             for call in calls {
                 try Task.checkCancellation()
                 onToolCall(call.function.name, call.function.arguments)
@@ -274,14 +274,20 @@ final class Agent {
                 onToolResult(call.function.name, outcome.text)
                 history.append(.tool(call.function.name, outcome.text))
                 if outcome.declined {
+                    if let addition = outcome.addition { added.append(addition) }
+                    added.reversed().forEach(toolbox.putBack)
                     history.append(.assistant("Cancelled. Nothing was done."))
                     throw AgentStop.declined
                 }
                 if let image = outcome.imageBase64 { screenshots.append(image) }
+                if let addition = outcome.addition { added.append(addition) }
             }
             if !screenshots.isEmpty {
                 history.append(.user("This is the screenshot you asked for.", images: screenshots))
             }
+            // After the last step nobody would read it.
+            if step == config.maxSteps - 1 { added.reversed().forEach(toolbox.putBack) }
+            else if !added.isEmpty { history.append(.user("Add this to what I asked, and keep going: \(added.joined(separator: " "))")) }
         }
         throw AgentStop.unverified
     }

@@ -63,6 +63,9 @@ final class Conductor {
     @ObservationIgnored private var lastRequest = ""
     @ObservationIgnored private var lastHeard = Date.distantPast
     @ObservationIgnored private var reading = ReadingSession()
+    @ObservationIgnored private let watcher = Watcher()
+    /// What windows being watched have to say, one at a time and never in the middle of a turn.
+    @ObservationIgnored private var notices: Task<Void, Never>?
     @ObservationIgnored private let navigation = NavigationShortcut()
     @ObservationIgnored private var lastSubmitted = ""
     @ObservationIgnored private var sendingToCloud = false
@@ -188,6 +191,10 @@ final class Conductor {
             AppIndex.shared.refresh()
             await MainActor.run { [weak self] in self?.prepareListening() }
             _ = SkillLibrary.builtIn
+        }
+        watcher.onEnd = { [weak self] window, request, ending in
+            self?.watching = self?.watcher.isWatching ?? false
+            self?.watchEnded(window, request, ending)
         }
         onDemand.onProgress = { [weak self] text in self?.log(.action, text) }
         bridge.onCall = { [weak self] name, args in self?.logCall(name, args) }
@@ -519,7 +526,9 @@ final class Conductor {
         submit(text, since: since, begun: nil)
     }
 
-    private func submit(_ text: String, since: Date, begun: Early?) {
+    /// `shown` is for words already in the transcript, which waited for the turn they were added to.
+    /// `opening` is what a watched window just showed, told before its order is carried out.
+    private func submit(_ text: String, since: Date, begun: Early?, shown: Bool = false, opening: String? = nil) {
         let rawText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawText.isEmpty else { return }
         let replacement = turnActive && pendingConfirm == nil
@@ -556,14 +565,42 @@ final class Conductor {
             return
         }
         let language = language(of: text)
+        let watching = wasWaiting ? nil : WatchRequest.order(in: text)
+        if watcher.isWatching, watching == .stop || !turnActive && HandsFree.isStop(text) {
+            log(.user, rawText)
+            stopWatching()
+            heard(language == .pt ? "Parei de vigiar." : "I stopped watching.")
+            turnOwnsLastEntry = false
+            return
+        }
+        // "Me avisa quando terminar", said while Flux works, is about this very job: its answer is the notice.
+        if turnActive, case .start(let request)? = watching, request.isBare {
+            if let next = request.followUp { return submit(next, since: since, begun: nil) }
+            log(.user, rawText)
+            heard(language == .pt ? "Aviso aqui quando eu terminar." : "I'll tell you here when I'm done.")
+            turnOwnsLastEntry = false
+            return
+        }
         let structured = settings.structuredDecisions
         let selected = settings.primaryProvider
         let selectedName = settings.primaryName
         // Orders are done one after the other. Only a correction, or a long job of another brain, gives way to the next.
         let correcting = !structured && Date().timeIntervalSince(lastHeard) < 20 && Correction.read(text, after: lastRequest) != nil
         lastHeard = Date()
+        // Undoing the task under way stops it first.
+        let undoing = !wasWaiting && UndoLog.isAsked(text)
+        if turnActive, toolbox.takesAdditions, !wasWaiting, !undoing, !correcting, replacement == nil, watching == nil, Addition.belongs(text) {
+            toolbox.add(text)
+            log(.user, rawText)
+            log(.system, language == .pt ? "Juntei isso à tarefa em andamento." : "Added to the task under way.")
+            return
+        }
         let previous = turnTask
-        if !turnActive || replacement != nil || correcting { replaceTurn() } else { stopSpeaking() }
+        let stopped = turnActive
+        // A correction takes the place of the order, not of what was added to it.
+        let left = turnActive && !undoing && (replacement != nil || correcting) ? toolbox.takeUnheard() : nil
+        defer { if let left { submit(left, since: Date(), begun: nil, shown: true) } }
+        if !turnActive || replacement != nil || correcting || undoing { replaceTurn() } else { stopSpeaking() }
         lastSubmitted = text
         let command = Mind.memoryCommand(in: text)
         turnID += 1
@@ -583,6 +620,8 @@ final class Conductor {
                         turnActive = false
                         liveReply = ""
                     }
+                    // Added too late for the brain to hear: it becomes the next request, and is never dropped.
+                    if !Task.isCancelled, let left = toolbox.takeUnheard() { submit(left, since: Date(), begun: nil, shown: true) }
                 }
                 // The turn before finishes first, so two never share the window, the bridge or the notes.
                 await withTaskCancellationHandler { await previous?.value } onCancel: { previous?.cancel() }
@@ -594,15 +633,28 @@ final class Conductor {
                 }
                 lang = language
                 turnStart = since
-                if !wasWaiting { log(.user, rawText) }
+                if !wasWaiting, !shown { log(.user, rawText) }
+                if let opening { notice(opening, glued: true) }
                 if activity == .idle { activity = .thinking }
                 if let failure = begun?.failure {
                     heard(failure)
                     activity = restingActivity
                     return
                 }
-                toolbox.request = text
+                toolbox.startTask(text, continuing: begun?.commands.isEmpty == false)
                 let pt = lang == .pt
+                if undoing {
+                    activity = .thinking
+                    let reply = await toolbox.undoLastTask(stopped: stopped, pt: pt)
+                    if Task.isCancelled { return }
+                    heard(reply)
+                    activity = restingActivity
+                    return
+                }
+                if let watching {
+                    await runWatchOrder(watching, pt: pt)
+                    return
+                }
                 if let answer = mind.learnPrevious(text, pt: pt) {
                     heard(answer)
                     activity = restingActivity
@@ -693,8 +745,137 @@ final class Conductor {
         }
     }
 
+    var takesAdditions: Bool { toolbox.takesAdditions }
+
     private var unverifiedReply: String {
         lang == .pt ? "Não consegui confirmar o resultado. Não repeti a ação." : "I could not verify the result. I did not repeat the action."
+    }
+
+    // MARK: - Watching a window
+
+    var isWatching: Bool { watching || hasNotice }
+    /// Observed, so Esc twice works while a window is watched even with no session open.
+    private(set) var watching = false
+    @ObservationIgnored private var hasNotice = false
+
+    private func stopWatching() {
+        watcher.stop()
+        watching = false
+        notices?.cancel()
+        notices = nil
+    }
+
+    private func runWatchOrder(_ order: WatchRequest.Order, pt: Bool) async {
+        activity = .thinking
+        let reply: String
+        switch order {
+        case .stop:
+            reply = watcher.isWatching ? (pt ? "Parei de vigiar." : "I stopped watching.") : (pt ? "Eu não estava vigiando nada." : "I wasn't watching anything.")
+            stopWatching()
+        case .list:
+            let all = watcher.windows.map { "\(Self.named($0.window, pt)), \(Self.described($0.request.condition, pt))" }
+            reply = all.isEmpty ? (pt ? "Não estou vigiando nada." : "I'm not watching anything.") : (pt ? "Estou de olho em " : "I'm watching ") + all.joined(separator: "; ") + "."
+        case .start(let request):
+            reply = await startWatching(request, pt: pt)
+        }
+        guard !Task.isCancelled else { return }
+        heard(reply)
+        activity = restingActivity
+    }
+
+    private func startWatching(_ request: WatchRequest, pt: Bool) async -> String {
+        let front = NSWorkspace.shared.frontmostApplication
+        toolbox.aim(at: front.flatMap { $0.processIdentifier != getpid() ? $0 : nil } ?? lastExternalApp)
+        guard let window = await toolbox.windowInFront() else {
+            return pt ? "Não achei uma janela para vigiar. Deixe na frente a que você quer e peça de novo." : "I found no window to watch. Bring it to the front and ask again."
+        }
+        let place = Self.named(window, pt)
+        let start = await watcher.start(request, on: window)
+        watching = watcher.isWatching
+        switch start {
+        case .tooMany:
+            return pt ? "Já estou vigiando \(Watcher.most) janelas. Diga “para de vigiar” para liberar." : "I'm already watching \(Watcher.most) windows. Say “stop watching” first."
+        case .unreadable:
+            return pt ? "Não consigo ler o texto de \(place), então não dá para avisar por ela." : "I can't read the text of \(place), so I can't watch it."
+        case .alreadyThere:
+            if case .appears(let word) = request.condition { return pt ? "“\(word)” já está em \(place)." : "“\(word)” is already in \(place)." }
+            return pt ? "Isso já está na tela." : "That is already on the screen."
+        case .watching(let busy):
+            var reply = pt ? "Certo. Estou de olho em \(place) e aviso \(Self.described(request.condition, pt))." : "Okay. I'm watching \(place) and will tell you \(Self.described(request.condition, pt))."
+            if let next = request.followUp { reply += pt ? " Depois faço: “\(next)”." : " Then I'll do: “\(next)”." }
+            if request.condition == .finished, !busy {
+                reply += pt ? " Agora não vejo nada em andamento: aviso quando ela mudar e depois ficar parada." : " I see nothing under way now: I'll tell you once it changes and then stays still."
+            }
+            return reply
+        }
+    }
+
+    private func watchEnded(_ window: Watcher.Window, _ request: WatchRequest, _ ending: Watcher.Ending) {
+        let before = notices
+        hasNotice = true
+        notices = Task { [weak self] in
+            await before?.value
+            defer { self?.hasNotice = false }
+            while let self, !Task.isCancelled {
+                guard !self.isTakenUp else {
+                    do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                    continue
+                }
+                let pt = self.lang == .pt
+                let told = Self.told(window, request, ending, pt)
+                guard let next = request.followUp, case .seen = ending else { return self.notice(told) }
+                // The order was about that window, so it only runs with that window in front.
+                let ready = await self.toolbox.bringForward(window)
+                guard !Task.isCancelled else { return }
+                if self.isTakenUp { continue }
+                guard ready else {
+                    return self.notice(told + (pt ? " Não consegui trazer a janela para a frente, então não fiz: “\(next)”." : " I could not bring the window forward, so I did not do: “\(next)”."))
+                }
+                return self.submit(next, since: Date(), begun: nil, opening: told)
+            }
+        }
+    }
+
+    /// A turn, words being said or a question come first.
+    private var isTakenUp: Bool {
+        turnActive || recorder.isRecording && !conversing || !hearing.isEmpty || pendingConfirm != nil
+    }
+
+    /// `glued` lets the reply of the order that follows join it, so one does not push the other off the pill.
+    private func notice(_ text: String, glued: Bool = false) {
+        log(.flux, text, stays: true)
+        turnOwnsLastEntry = glued
+        say(text)
+    }
+
+    private static func named(_ window: Watcher.Window, _ pt: Bool) -> String {
+        let title = window.title.trimmingCharacters(in: .whitespaces)
+        return title.isEmpty || title == window.app ? window.app : "\(window.app) (\(title.prefix(50)))"
+    }
+
+    private static func described(_ condition: WatchRequest.Condition, _ pt: Bool) -> String {
+        switch condition {
+        case .finished: pt ? "quando parar" : "when it stops"
+        case .appears(let word): pt ? "quando aparecer “\(word)”" : "when “\(word)” appears"
+        case .changed: pt ? "quando mudar" : "when it changes"
+        case .answered: pt ? "quando chegar texto novo" : "when something new is written"
+        }
+    }
+
+    /// Only what was seen, never a conclusion: a window that stopped changing may have finished or may have failed.
+    static func told(_ window: Watcher.Window, _ request: WatchRequest, _ ending: Watcher.Ending, _ pt: Bool) -> String {
+        let place = named(window, pt)
+        switch ending {
+        case .lost: return pt ? "Não consegui mais ler \(place), então parei de vigiar." : "I could no longer read \(place), so I stopped watching."
+        case .closed: return pt ? "A janela que eu vigiava fechou: \(place)." : "The window I was watching closed: \(place)."
+        case .expired: return pt ? "Vigiei \(place) por 2 horas e não vi o que você pediu. Parei." : "I watched \(place) for 2 hours and did not see it. I stopped."
+        case .seen(.noLongerBusy): return pt ? "\(place): não há mais nada em andamento." : "\(place): nothing is under way any more."
+        case .seen(.wentQuiet(let seconds)): return pt ? "\(place) parou de mudar há \(seconds) segundos." : "\(place) stopped changing \(seconds) seconds ago."
+        case .seen(.line(let line)):
+            if case .appears = request.condition { return pt ? "Apareceu “\(line)” em \(place)." : "“\(line)” appeared in \(place)." }
+            let quote = line.isEmpty ? "" : ": “\(line.prefix(140))”"
+            return pt ? "Mudou em \(place)\(quote)." : "New in \(place)\(quote)."
+        }
     }
 
     // MARK: - Reading the current article
@@ -962,6 +1143,8 @@ final class Conductor {
         guard next.isHarmless, Array(reading.commands.prefix(count)) == early.commands else { return }
         if case .scroll = next, let app = lastExternalApp,
            ChatViewport.isWhatsApp(bundle: app.bundleIdentifier, app: app.localizedName ?? "") { return }
+        // It belongs to this sentence, so undoing it later must not reach the task before.
+        if early.commands.isEmpty { toolbox.undo.begin(words) }
         early.commands.append(next)
         Trace.mark("started early: \(next)")
         let before = earlyWork
@@ -1165,6 +1348,7 @@ final class Conductor {
     }
 
     func stopEverything() {
+        stopWatching()
         if voiceOwner.settingUp { voiceOwner.close() }
         endConversation("Always on ended.")
         if recorder.isRecording { _ = recorder.stop() }
@@ -1238,6 +1422,7 @@ final class Conductor {
     }
 
     func clearTasks() {
+        toolbox.undo = UndoLog()
         resetLiveContext()
         systemTurn.clearHistory()
         mind.clearTasks()
@@ -1246,6 +1431,7 @@ final class Conductor {
     }
 
     func forgetEverything() {
+        toolbox.undo = UndoLog()
         resetLiveContext()
         agent.reset()
         try? FileManager.default.removeItem(at: conversationFile)
@@ -1343,14 +1529,14 @@ final class Conductor {
         let waiting = unsolved
         unsolved = nil
         if let waiting, Date().timeIntervalSince(waiting.at) < 180, FindOut.isAsked(text) {
-            toolbox.request = waiting.request
+            toolbox.startTask(waiting.request)
             await runOnDemandTurn(waiting.request, learning: true)
             return
         }
         if let named = OnDemandRequest.named(in: text) {
             let task = named.task
             // "Pede pro Claude ver o preço" orders a look, not a purchase: only the job itself counts as what was ordered.
-            toolbox.request = task
+            toolbox.startTask(task)
             await runOnDemandTurn(task, provider: named.brain)
             return
         }
@@ -1376,6 +1562,8 @@ final class Conductor {
         let config = BrainConfig(model: settings.fastModel, keepAlive: fastKeepAlive)
         do {
             Trace.mark("brain asked")
+            toolbox.takesAdditions = true
+            defer { toolbox.takesAdditions = false }
             let reply = try await agent.respond(to: text, context: turnContext(for: text) + (already.isEmpty ? "" : "\nAlready done, do not repeat: \(already)"), system: systemPrompt(), config: config)
             if Task.isCancelled {
                 mind.endTurn(reply: "", completed: false)
@@ -1617,6 +1805,8 @@ final class Conductor {
         mind.beginTurn(text, activeApp: toolbox.target?.appName)
         verifiedLearning = false
         askedForDetail = false
+        toolbox.takesAdditions = true
+        defer { toolbox.takesAdditions = false }
         let result = await onDemand.run(task: text, lang: lang, kind: .conversation(background: background(for: text, brain: brain) + (already.isEmpty ? "" : "\nAlready done, do not repeat: \(already)") + (learning ? "\nFlux did not know how to do this. Find the way and do it; the steps that work are kept for next time. If you do not manage, end your message with \(Mind.gaveUp)." : "")), provider: brain, decide: decide)
         if Task.isCancelled {
             mind.endTurn(reply: "", completed: false)
@@ -1828,7 +2018,7 @@ final class Conductor {
 
     // MARK: - Transcript
 
-    private func log(_ kind: TranscriptEntry.Kind, _ text: String) {
+    private func log(_ kind: TranscriptEntry.Kind, _ text: String, stays: Bool = false) {
         if kind == .alert { Diagnostics.record(.alert, .failed, code: Diagnostics.reason(text)) }
         #if DEBUG
         // A test copy started with --profile shows its transcript in the terminal too, with the time, for timing checks.
@@ -1838,7 +2028,8 @@ final class Conductor {
             fflush(stdout)
         }
         #endif
-        let entry = TranscriptEntry(kind: kind, text: text)
+        var entry = TranscriptEntry(kind: kind, text: text)
+        entry.stays = stays
         transcript.append(entry)
         switch kind {
         case .user:

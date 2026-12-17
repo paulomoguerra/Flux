@@ -29,6 +29,24 @@ enum SystemControl {
         }
     }
 
+    /// How a setting is now, in the words `run` takes, for the few that can be read. Nil for the rest.
+    static func current(_ what: String) async -> String? {
+        switch what {
+        case "brightness":
+            guard let get = call(displays, "DisplayServicesGetBrightness", (@convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32).self) else { return nil }
+            var now: Float = 0
+            return get(CGMainDisplayID(), &now) == 0 ? "\(Int((now * 100).rounded()))" : nil
+        case "dark_mode":
+            return call(skyLight, "SLSGetAppearanceThemeLegacy", (@convention(c) () -> Int32).self).map { $0() == 1 ? "on" : "off" }
+        case "bluetooth":
+            return call("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth", "IOBluetoothPreferenceGetControllerPowerState", (@convention(c) () -> Int32).self).map { $0() == 0 ? "off" : "on" }
+        case "wifi":
+            guard let result = try? await ProcessRunner.run("/usr/sbin/networksetup", ["-getairportpower", await wifiDevice()], timeout: 5), result.status == 0 else { return nil }
+            return result.stdout.hasSuffix("On\n") ? "on" : result.stdout.hasSuffix("Off\n") ? "off" : nil
+        default: return nil
+        }
+    }
+
     static func shortcuts() async -> [String] {
         guard let result = try? await ProcessRunner.run("/usr/bin/shortcuts", ["list"], timeout: 10), result.status == 0 else { return [] }
         return result.stdout.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

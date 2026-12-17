@@ -96,16 +96,26 @@ extension Dictionary where Key == String, Value == Any {
 }
 
 final class SessionName: @unchecked Sendable {
-    static let shared = SessionName()
+    static let shared = SessionName("flux")
+    private let prefix: String
     private let lock = NSLock()
     private var number = 0
-    var current: String { lock.withLock { "flux-\(getpid())-\(number)" } }
+    init(_ prefix: String) { self.prefix = prefix }
+    var current: String { lock.withLock { "\(prefix)-\(getpid())-\(number)" } }
     func renew() { lock.withLock { number += 1 } }
 }
 
 /// A `cua-driver mcp` process kept open, spoken to in JSON lines.
 actor CuaConnection {
-    static let shared = CuaConnection()
+    static let shared = CuaConnection(names: .shared)
+
+    private let names: SessionName
+    /// One that only reads never moves the driver's cursor, so it has nothing to set up.
+    private let showsCursor: Bool
+    init(names: SessionName, showsCursor: Bool = true) {
+        self.names = names
+        self.showsCursor = showsCursor
+    }
 
     private var process: Process?
     private var input: FileHandle?
@@ -125,10 +135,10 @@ actor CuaConnection {
         guard !Task.isCancelled else { return ["flux_error": "stopped by the user"] }
         // The caller wrote the session name before a reconnect may have changed it.
         var arguments = arguments
-        if arguments["element_token"] != nil, arguments["session"] as? String != CuaDriver.session {
+        if arguments["element_token"] != nil, arguments["session"] as? String != names.current {
             return ["flux_error": "the window has to be read again", "flux_stale": true]
         }
-        if let named = arguments["session"] as? String { arguments["session"] = CuaDriver.session + (named.hasSuffix("-gate") ? "-gate" : "") }
+        if let named = arguments["session"] as? String { arguments["session"] = names.current + (named.hasSuffix("-gate") ? "-gate" : "") }
         guard let id = send("tools/call", ["name": tool, "arguments": arguments]) else {
             close()
             return nil
@@ -193,7 +203,7 @@ actor CuaConnection {
     private func start(_ binary: String) async -> Bool {
         close()
         if !checkedReports { checkedReports = await Self.stopReports(binary) }
-        SessionName.shared.renew()
+        names.renew()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = ["mcp"]
@@ -222,8 +232,9 @@ actor CuaConnection {
                                            "clientInfo": ["name": "flux", "version": "1"]]),
               await answer(to: id, within: 5) != nil else { return false }
         guard write(["jsonrpc": "2.0", "method": "notifications/initialized"]) else { return false }
+        guard showsCursor else { return true }
         // The driver's cursor shows where each click goes. Its usual glide takes 0.6 s or more; keep a short, visible move.
-        let session = CuaDriver.session
+        let session = names.current
         for (tool, arguments) in [("set_agent_cursor_enabled", ["enabled": true, "session": session] as [String: Any]),
                                   ("set_agent_cursor_badge", ["show_session_label": false, "session": session]),
                                   ("set_agent_cursor_motion", ["session": session, "style": "signature_arc", "arc_size": 0, "timing": "fixed", "glide_duration_ms": 32, "dwell_after_click_ms": 0, "idle_hide_ms": 1500])] {
@@ -232,7 +243,7 @@ actor CuaConnection {
         return true
     }
 
-    private func close() {
+    func close() {
         process?.terminate()
         process = nil
         input = nil

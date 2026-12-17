@@ -656,7 +656,7 @@ final class SystemTurn {
         // “Reply to Ana” inside a group is ambiguous. Never search private chats on that basis.
         if !here, !now, Dictated.isReply(original), let person = person ?? to, let chat = screen.chatName,
            !Screen.mayBe(person, chat), let window = toolbox.target {
-            if let specified, !specified.text.isEmpty {
+            if let specified, !specified.text.isEmpty, toolbox.additions.isEmpty {
                 pendingReply = PendingReply(window: window, chat: chat, text: specified.text, person: person, at: Date(), request: request, sends: specified.sends && decision.action == .send_message && !original.contains("?") && Dictated.sameBody(specified.text, decision.value))
             }
             throw TurnProblem(text: pt ? "Parei porque a conversa aberta é \(chat). A resposta para \(person) é aqui ou no privado?"
@@ -668,7 +668,10 @@ final class SystemTurn {
         }
         let pronoun = to.map { ["ele", "ela", "him", "her", "current chat", "conversa atual"].contains(QuickCommand.normal($0)) } ?? false
         let target = here || (pronoun && person == nil) ? nil : to
-        let body = specified?.text ?? decision.value
+        // Words added while the brain worked change the message, so the first version of it no longer stands. The new wording is the
+        // brain's, which is written for review and never sent on its own.
+        let changed = !toolbox.additions.isEmpty
+        let body = changed ? decision.value : specified?.text ?? decision.value
         let draft = screen.draft(in: screen.chatName)
         if now && (!immediate.0 || original.contains("?")) {
             throw TurnProblem(text: pt ? "Deixei o rascunho intacto. Para enviar, diga “envia”." : "I left the draft alone. Say “send” to send it.")
@@ -678,7 +681,7 @@ final class SystemTurn {
         }
         // An explicit order authorizes the user's original words, not a paraphrase. A model-only
         // proposal can be drafted for review, but can never authorize its own delivery.
-        let send = decision.action == .send_message && specified?.sends == true && !original.contains("?")
+        let send = decision.action == .send_message && specified?.sends == true && !original.contains("?") && !changed
         let message = now ? nil : Dictated(to: target, text: body, sends: send)
         replacing = false
         guard let chat = screen.chatName ?? target, let window = toolbox.target else { throw noChat }
@@ -1229,6 +1232,9 @@ final class SystemTurn {
         try Task.checkCancellation()
         if let page = outcome.pageScroll, !page.succeeded { throw TurnProblem(text: page.message(pt: pt)) }
         if let scroll = outcome.chatScroll, !scroll.succeeded { throw TurnProblem(text: scroll.message(pt: pt)) }
+        if outcome.text.hasPrefix(Toolbox.heldForAddition) {
+            throw TurnProblem(text: pt ? "Parei antes de enviar, porque você acrescentou algo ao pedido." : "I stopped before sending, because you added something to the request.")
+        }
         if outcome.text == "Could not verify browser navigation." {
             throw TurnProblem(text: pt ? "Não consegui confirmar a mudança de página." : outcome.text)
         }

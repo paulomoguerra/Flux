@@ -103,6 +103,30 @@ import Testing
         #expect(ledger.refusal(of: keys("return")) == nil)
     }
 
+    /// A small model aimed at a row that was no field, was refused, and pressed Return all the same: whatever was in the field would go out.
+    @Test(arguments: [ActionLedger.Result.refused, .failed]) func textThatWasNotWrittenIsNotSent(result: ActionLedger.Result) {
+        var ledger = ActionLedger()
+        ledger.record(type("Chego às oito"), result)
+        for send in [keys("return"), keys("ctrl+m"), press("Enviar", weighty: true)] {
+            #expect(ledger.refusal(of: send).map(Toolbox.isFailure) == true)
+        }
+        // Looking for the field, writing again and other apps stay open.
+        for step in [press("Mensagem"), keys("tab"), type("Chego às oito", in: "Mensagem"), keys("return", app: "com.apple.Notes")] {
+            #expect(ledger.refusal(of: step) == nil)
+        }
+        ledger.record(press("Anexar"), .done)
+        #expect(ledger.refusal(of: keys("return")) != nil)
+        var doubtful = ledger
+        ledger.record(type("Chego às oito", in: "Mensagem"), .done)
+        #expect(ledger.refusal(of: keys("return")) == nil)
+
+        // Written the second time without an answer: from then on it is the doubt that decides, until the text is seen.
+        doubtful.record(type("Chego às oito", in: "Mensagem"), .uncertain)
+        #expect(doubtful.refusal(of: keys("return")) != nil)
+        doubtful.saw(fields: ["Chego às oito"], app: "net.whatsapp.WhatsApp")
+        #expect(doubtful.refusal(of: keys("return")) == nil)
+    }
+
     // MARK: - What stays allowed
 
     @Test func successfulStepsMayBeRepeated() {
@@ -184,6 +208,10 @@ import Testing
         ledger.record(press("Enviar", weighty: true), .uncertain, ordered: true)
         #expect(ledger.unconfirmed)
         #expect(ledger.refusal(of: keys("return")) != nil)
+
+        var written = ActionLedger()
+        written.record(type("oi"), .refused, ordered: true)
+        #expect(written.refusal(of: keys("return")) == nil)
     }
 
     // MARK: - Through the toolbox, without reaching any app
@@ -196,12 +224,24 @@ import Testing
 
     @Test func theToolboxRemembersUntilTheNextRequest() async {
         let toolbox = Toolbox()
-        toolbox.request = "aperta salvar"
+        toolbox.startTask("aperta salvar")
         #expect(!toolbox.unconfirmedAction)
         // No window and no rows: refused before the driver.
         _ = await toolbox.execute("press", ["row": .number(3)])
         #expect(toolbox.unconfirmedAction)
-        toolbox.request = "aperta salvar"
+        toolbox.startTask("aperta salvar")
         #expect(!toolbox.unconfirmedAction)
+    }
+
+    @Test func theToolboxDoesNotPressReturnAfterARefusedText() async {
+        let toolbox = Toolbox()
+        toolbox.startTask("manda oi pra Ana")
+        _ = await toolbox.execute("type_text", ["text": .string("oi"), "row": .number(3)])
+        // The row does not exist, so even let through, no key reaches any app.
+        let enter: [String: JSONValue] = ["keys": .string("return"), "row": .number(3)]
+        let sent = await toolbox.execute("press_keys", enter)
+        #expect(sent.text.hasPrefix("Blocked: the text was not written"))
+        toolbox.startTask("aperta enter")
+        #expect(await toolbox.execute("press_keys", enter).text == "That row is no longer available.")
     }
 }

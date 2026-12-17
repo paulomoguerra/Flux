@@ -92,6 +92,8 @@ struct ActionLedger {
     private var failures: [(action: Action, count: Int)] = []
     private var scrolled: [Action] = []
     private var unmet: [Kind] = []
+    /// Apps where a brain's text was not written. Sending there would send whatever the field already held.
+    private var unwritten: Set<String> = []
     private(set) var acted = false
 
     /// A new request from the user is a new order, even in the same words.
@@ -110,6 +112,9 @@ struct ActionLedger {
         if doubts.contains(where: { Self.repeats(action, $0) }) {
             return "Blocked: this may already have happened and its result could not be confirmed. Do not repeat it or do it another way. Check with find or look, then tell the user what could not be confirmed."
         }
+        if action.kind == .commit, unwritten.contains(action.app) {
+            return "Blocked: the text was not written, so sending now could send something else. Call find, write it in the message field and only then send. If there is no field, tell the user."
+        }
         if failures.contains(where: { $0.action == action && $0.count >= 2 }) {
             return "Blocked: this failed twice in a row and would fail again. Try a different way, or tell the user it did not work."
         }
@@ -122,6 +127,7 @@ struct ActionLedger {
         case .done:
             acted = true
             doubts.removeAll { $0.action == action }
+            if action.typed != nil { unwritten.remove(action.app) }
             if action.kind == .scroll {
                 if !scrolled.contains(action) { scrolled.append(action) }
             } else {
@@ -134,12 +140,14 @@ struct ActionLedger {
             record(action, scrolled.contains(action) ? .done : .refused, ordered: ordered)
         case .uncertain:
             if !doubts.contains(where: { $0.action == action }) { doubts.append(Doubt(action: action)) }
+            if action.typed != nil { unwritten.remove(action.app) }
         case .failed, .refused:
             if result == .failed {
                 if let index = failures.firstIndex(where: { $0.action == action }) { failures[index].count += 1 }
                 else { failures.append((action, 1)) }
             }
             if !ordered, !unmet.contains(action.kind) { unmet.append(action.kind) }
+            if !ordered, action.typed?.isEmpty == false { unwritten.insert(action.app) }
         }
     }
 

@@ -49,9 +49,10 @@ enum PillVisibility: Equatable {
     case lingering
 
     static func decide(session: Bool, busy: Bool, persistent: Bool, showHUD: Bool, consoleInFront: Bool,
-                       concealed: Bool, freshReply: Bool) -> Self {
+                       concealed: Bool, freshReply: Bool, notice: Bool = false) -> Self {
         if session { return .shown }
         guard showHUD else { return .hidden }
+        if notice, !concealed { return .shown }
         if persistent { return busy || !concealed ? .shown : .hidden }
         guard !consoleInFront else { return .hidden }
         return busy ? .shown : freshReply ? .lingering : .hidden
@@ -130,6 +131,7 @@ final class SessionPillController: NSObject {
     private var persistent = false
     /// The user put the resting pill away. Talking to Flux again, or switching the setting back on, returns it.
     private var concealed = false
+    private var shownNotice: UUID?
     private var dismissal: Task<Void, Never>?
     private let conductor: Conductor
 
@@ -147,7 +149,9 @@ final class SessionPillController: NSObject {
         let session = conductor.conversing
         let busy = conductor.phase.isBusy
         let keeps = conductor.settings.persistentPill
-        if session || busy || keeps != persistent { concealed = false }
+        let notice = conductor.feedback.flatMap { $0.stays ? $0.id : nil }
+        if session || busy || keeps != persistent || notice != nil && notice != shownNotice { concealed = false }
+        shownNotice = notice
         let moved = session != showingSession || keeps != persistent
         // Read before `showingSession` changes: the pill of a session that just ended does not linger.
         let freshReply = panel != nil && !showingSession
@@ -156,7 +160,7 @@ final class SessionPillController: NSObject {
         let visibility = PillVisibility.decide(
             session: session, busy: busy, persistent: keeps, showHUD: conductor.settings.showHUD,
             consoleInFront: NSApp.isActive && Self.console?.isKeyWindow == true,
-            concealed: concealed, freshReply: freshReply)
+            concealed: concealed, freshReply: freshReply, notice: notice != nil)
         if visibility == .lingering {
             if dismissal == nil {
                 dismissal = Task { [weak self] in

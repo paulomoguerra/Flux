@@ -59,6 +59,8 @@ enum SafetyGate {
     private static let backingOut: Set<String> = ["cancelar", "cancel", "fechar", "close", "voltar", "back", "agora nao", "not now", "nao", "no"]
     static func backsOut(_ label: String) -> Bool { backingOut.contains(QuickCommand.normal(label)) }
 
+    static func isTerminal(_ app: String) -> Bool { terminalApps.contains { app.lowercased().contains($0) } }
+
     static func isBrowser(_ app: String) -> Bool { !Set(QuickCommand.normal(app).split(separator: " ").map(String.init)).isDisjoint(with: browsers) }
 
     /// One reading of a key request, shared by the gate and by the code that sends the keys,
@@ -273,6 +275,8 @@ enum SafetyGate {
         let title = " \(AppIndex.fold(title).replacingOccurrences(of: #"[^a-z0-9]+"#, with: " ", options: .regularExpression)) "
         return (messagingApps + ["gmail", "instagram", "facebook", "linkedin", "twitter", "x", "threads", "reddit", "chat", "inbox", "caixa de entrada"]).contains { title.contains(" \($0) ") }
     }
+
+    static func isWeightyWord(_ word: String) -> Bool { sending.contains(word) || deleting.contains(word) || isRisky(label: word) }
 
     enum Answer { case yes, no, unclear }
 

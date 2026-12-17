@@ -37,6 +37,8 @@ struct TranscriptEntry: Identifiable, Equatable {
     let kind: Kind
     var text: String
     let time = Date()
+    /// Something the user asked to be told about: it stays on the pill until it is closed or they speak again.
+    var stays = false
 }
 
 struct BrainStatus: Equatable {

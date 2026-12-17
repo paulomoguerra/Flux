@@ -62,31 +62,14 @@ final class OnDemandRunner {
         let job = Task { () -> JobResult in
             do {
                 if decide {
-                    guard case .conversation(let context) = kind, let onDecision else { throw TerraDecision.Invalid.malformed }
+                    guard case .conversation(let background) = kind, let onDecision else { throw TerraDecision.Invalid.malformed }
+                    let context = background + toolbox.additionRule
                     let instructions = TerraDecision.instructions(pt: lang == .pt)
-                    let decision: TerraDecision
-                    let engine: String
-                    if brain == .claudeCode {
-                        engine = "Claude Code"
-                        claudeLang = lang
-                        try await claude.requireLogin()
-                        // The next process starts as soon as this one is done, however it ended.
-                        defer { prepareClaude() }
-                        do {
-                            let output = try await runClaude(task: task, brief: instructions, context: context, workspace: workspace, deciding: true)
-                            decision = try TerraDecision.decode(output, alreadyActed: bridge.attemptedAction)
-                            claude.completed(true)
-                        } catch {
-                            if !Task.isCancelled { claude.completed(false) }
-                            throw error
-                        }
-                    } else if !answersOnly, settings.terraDecides, settings.fastDecisions, let fast = await decisions.choose(task, toolbox: toolbox) {
-                        decision = fast
-                        engine = "Luna"
-                    } else {
-                        try Task.checkCancellation()
-                        decision = try await codex.decide(instructions + "\n" + context + "\nUser: " + task, effort: settings.modelEffort, answersOnly: answersOnly)
-                        engine = codex.model.name
+                    var (decision, engine) = try await choose(task, brain: brain, lang: lang, instructions: instructions, context: context, workspace: workspace, answersOnly: answersOnly)
+                    // Something said while it was deciding may change the one thing it decided to do, and nothing was done yet.
+                    for _ in 0..<2 where decision.action != .reply && decision.action != .clarify {
+                        guard !answersOnly, let added = toolbox.takeUnheard() else { break }
+                        (decision, engine) = try await choose(task + "\n" + toolbox.told(added), brain: brain, lang: lang, instructions: instructions, context: context, workspace: workspace, answersOnly: false)
                     }
                     try Task.checkCancellation()
                     Diagnostics.record(.decision, decision.action == .clarify ? .clarification : .ok, operation: decision.action.rawValue, code: engine == "Luna" ? "luna" : brain.rawValue, since: startedAt)
@@ -140,6 +123,28 @@ final class OnDemandRunner {
         return Task.isCancelled ? .stopped : result
     }
 
+    /// One decision from the brain in use, and who made it.
+    private func choose(_ task: String, brain: OnDemandBrain, lang: Lang, instructions: String, context: String, workspace: URL, answersOnly: Bool) async throws -> (TerraDecision, String) {
+        if brain == .claudeCode {
+            claudeLang = lang
+            try await claude.requireLogin()
+            // The next process starts as soon as this one is done, however it ended.
+            defer { prepareClaude() }
+            do {
+                let output = try await runClaude(task: task, brief: instructions, context: context, workspace: workspace, deciding: true)
+                let decision = try TerraDecision.decode(output, alreadyActed: bridge.attemptedAction)
+                claude.completed(true)
+                return (decision, "Claude Code")
+            } catch {
+                if !Task.isCancelled { claude.completed(false) }
+                throw error
+            }
+        }
+        if !answersOnly, settings.terraDecides, settings.fastDecisions, let fast = await decisions.choose(task, toolbox: toolbox) { return (fast, "Luna") }
+        try Task.checkCancellation()
+        return (try await codex.decide(instructions + "\n" + context + "\nUser: " + task, effort: settings.modelEffort, answersOnly: answersOnly), codex.model.name)
+    }
+
     /// Called when the user stops everything: the brain loses its tools before its process has even ended.
     func stop() {
         codex.cancelActiveTurn()
@@ -170,6 +175,7 @@ final class OnDemandRunner {
                 background,
             ]
         }
+        if !toolbox.additionRule.isEmpty { lines.append(toolbox.additionRule.trimmingCharacters(in: .newlines)) }
         if let workspace {
             lines.append("Create and edit files only inside \(workspace.path).")
         }

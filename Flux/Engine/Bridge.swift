@@ -7,7 +7,7 @@ import Network
 @MainActor
 final class BridgeServer {
     private var listener: NWListener?
-    private let token = UUID().uuidString + UUID().uuidString
+    let token = UUID().uuidString + UUID().uuidString
     private let toolbox: Toolbox
 
     /// Tool calls are refused unless a delegation is in progress.
@@ -17,6 +17,7 @@ final class BridgeServer {
         didSet {
             if isOpen {
                 attemptedAction = false
+                turn = Diagnostics.turn
             } else if oldValue {
                 // This is an operation identifier, not an authentication secret. A retired
                 // MCP worker must never acquire tools again by reading the new config.
@@ -30,6 +31,8 @@ final class BridgeServer {
         isOpen && !answersOnly && launch == launchID
     }
     private(set) var attemptedAction = false
+    /// Calls arrive over a socket, outside the task of the turn they belong to.
+    private var turn = 0
     var onCall: (String, [String: JSONValue]) -> Void = { _, _ in }
     var onDeclined: () -> Void = {}
     private var calls: [UUID: Task<Data, Never>] = [:]
@@ -126,7 +129,7 @@ final class BridgeServer {
         return request
     }
 
-    private func handle(_ request: Request) async -> Data {
+    func handle(_ request: Request) async -> Data {
         guard request.headers["x-flux-token"] == token else { return Self.http(401, ["error": "unauthorized"]) }
         switch (request.method, request.path) {
         case ("GET", "/tools"):
@@ -144,8 +147,10 @@ final class BridgeServer {
                 return Self.http(400, ["error": "unknown tool"])
             }
             if !["find", "look"].contains(call.name) { attemptedAction = true }
-            onCall(call.name, call.arguments)
-            let outcome = await toolbox.execute(call.name, call.arguments)
+            let outcome = await Diagnostics.$turn.withValue(turn) {
+                onCall(call.name, call.arguments)
+                return await toolbox.execute(call.name, call.arguments)
+            }
             if outcome.declined {
                 // A no ends the job here. The bridge closes, and the runner stops the CLI.
                 isOpen = false
@@ -154,6 +159,7 @@ final class BridgeServer {
             }
             var payload: [String: Any] = ["text": outcome.text, "isError": Toolbox.isFailure(outcome.text)]
             if let image = outcome.imageBase64 { payload["image"] = image }
+            if let added = outcome.addition { payload["addition"] = toolbox.told(added) }
             return Self.http(200, payload)
         default:
             return Self.http(404, ["error": "not found"])
@@ -205,6 +211,7 @@ enum MCPBridge {
                 if let image = answer["image"] as? String {
                     content.append(["type": "image", "data": image, "mimeType": "image/png"])
                 }
+                if let added = answer["addition"] as? String { content.append(["type": "text", "text": added]) }
                 reply(id, result: ["content": content, "isError": answer["isError"] as? Bool ?? true])
             default:
                 if id != nil {
