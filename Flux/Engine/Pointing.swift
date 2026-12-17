@@ -207,7 +207,7 @@ enum Pointing {
         pattern: #"(?:^|\s)\[?(?:\d{1,3}:[0-5]\d:|\d{1,3}:)[0-5]\d\]?(?=\s|$)"#)
 
     private static func isVideoMetadata(_ label: String) -> Bool {
-        label.range(of: #"(?i)^\s*(?:(?:ad|sponsored|patrocinado|an[uú]ncio|publicidade)\b|h[aá] \d+ |\d+ (?:views|visualizaç[õo]es)\b)"#, options: .regularExpression) != nil
+        label.range(of: #"(?i)^\s*(?:(?:acessar o canal|p[aá]gina inicial|in[ií]cio do youtube|youtube home|ir para o canal|ver canal|go to channel|view channel|visit channel|ad|sponsored|patrocinado|an[uú]ncio|publicidade)\b|h[aá] \d+ |\d+ (?:views|visualizaç[õo]es)\b)"#, options: .regularExpression) != nil
     }
 
     /// Spoken durations work across apps. A compact time code is meaningful on a video site only.

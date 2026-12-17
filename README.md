@@ -20,6 +20,10 @@ Try this first in a disposable chat. A successful submission can start work in t
 
 | Say | What Flux checks |
 | --- | --- |
+| “Rola pra baixo.” / “Vai pro fim.” | What is on the window really moved, also with the pointer on a video, a link or a tab, and in PDFs. A step is most of one screen. |
+| “O que você acha desse título?” | It is an opinion to give, not an order. Flux looks at the window, takes a side and touches nothing. |
+| “Boa.” / “Semana que vem eu envio isso.” | It is talk. Nothing is done and nothing is answered. |
+| “Troca Cidade por Natal.” / “Limpa o campo Busca.” | Only that field changed, and it holds what was asked. |
 | “Rola a conversa pra baixo.” | The WhatsApp message pane moved, independently of the sidebar. |
 | “Mais um pouco.” | The preceding scroll was verified in this window within 15 seconds. |
 | “Não, troca 10 por 11.” | The original draft still matches and the edit has a single interpretation. |

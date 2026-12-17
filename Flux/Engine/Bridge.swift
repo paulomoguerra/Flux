@@ -146,12 +146,13 @@ final class BridgeServer {
                   Toolbox.specs.contains(where: { $0.name == call.name }) else {
                 return Self.http(400, ["error": "unknown tool"])
             }
-            if !["find", "look"].contains(call.name) { attemptedAction = true }
+            if !Toolbox.harmless.contains(call.name) { attemptedAction = true }
             let outcome = await Diagnostics.$turn.withValue(turn) {
                 onCall(call.name, call.arguments)
                 return await toolbox.execute(call.name, call.arguments)
             }
             if outcome.declined {
+                if let added = outcome.addition { toolbox.putBack(added) }
                 // A no ends the job here. The bridge closes, and the runner stops the CLI.
                 isOpen = false
                 onDeclined()
@@ -159,7 +160,8 @@ final class BridgeServer {
             }
             var payload: [String: Any] = ["text": outcome.text, "isError": Toolbox.isFailure(outcome.text)]
             if let image = outcome.imageBase64 { payload["image"] = image }
-            if let added = outcome.addition { payload["addition"] = toolbox.told(added) }
+            let added = [outcome.addition.map(toolbox.told), outcome.aside].compactMap { $0 }
+            if !added.isEmpty { payload["addition"] = added.joined(separator: "\n") }
             return Self.http(200, payload)
         default:
             return Self.http(404, ["error": "not found"])

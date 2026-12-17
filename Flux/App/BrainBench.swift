@@ -255,7 +255,11 @@ enum BrainBench {
     /// The decisions of a turn, with nothing carried out.
     static func decide(_ item: Case) async -> Outcome {
         var outcome = Outcome()
-        let reading = QuickCommand.read(item.said) { installed[$0] }
+        // The same sorting a real turn does first.
+        var said = item.said
+        let heard = Utterance.read(said)
+        if case .order(let order) = heard { said = order }
+        let reading = heard == .question || heard == .talk ? QuickCommand.Reading(commands: [], rest: said) : QuickCommand.read(said) { installed[$0] }
         if let exact = QuickAnswer.reply(to: item.said, now: Date(timeIntervalSince1970: 1_797_355_800), language: .pt) {
             outcome.kind = "answer"
             outcome.say = exact
@@ -273,8 +277,12 @@ enum BrainBench {
                 return outcome
             }
         }
-        let text = reading.rest.isEmpty ? item.said : reading.rest
-        if await SystemBrain.route(text) == .order {
+        if heard == .talk {
+            outcome.kind = "talk"
+            return outcome
+        }
+        let text = reading.rest.isEmpty ? said : reading.rest
+        if heard != .question, await Utterance.mayAct(text) {
             outcome.kind = "act"
             outcome.steps = (try? await SystemBrain.plan(text, screen: reading.commands.isEmpty ? item.screen : nil)) ?? []
         } else {

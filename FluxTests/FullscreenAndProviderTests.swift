@@ -73,7 +73,12 @@ import Testing
         external["bounds"] = ["x":1800.0, "y":-271.0, "width":2560.0, "height":1440.0]
         #expect(Toolbox.contentWindows([external, window(7, top:-311, height:40, width:2560)], browser:true).count == 1)
         #expect(Toolbox.contentWindows(windows, browser: false).count == 4)
-        #expect(Toolbox.contentWindows(windows + [window(5,top:39,height:96,width:420)], browser: true).count == 2)
+        // The bar with a link's address and the card over a tab have no title; a question of the browser's has one.
+        #expect(Toolbox.contentWindows(windows + [window(5,top:1147,height:22,width:377)], browser: true).count == 1)
+        #expect(Toolbox.contentWindows(windows + [window(5,top:79,height:122,width:262)], browser: true).count == 1)
+        let asking = windows + [window(5,top:79,height:320,title:"exemplo.com quer saber sua localização",width:378)]
+        #expect(Toolbox.contentWindows(asking, browser: true).count == 2)
+        #expect(Toolbox.pages(among: Toolbox.contentWindows(asking, browser: true)).compactMap { $0["window_id"] as? Int } == [4])
         #expect(VideoFullscreen.state(Screen(headings:["Player de vídeo do YouTube em tela cheia"])) == .full)
     }
 

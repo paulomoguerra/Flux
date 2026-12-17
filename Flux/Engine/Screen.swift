@@ -73,6 +73,41 @@ struct Screen: Equatable {
     }
 
     /// "Escreve bom dia na mensagem": the words to write and the field named last, when exactly one field has that name.
+    /// "Apaga o que tá em Cidade e escreve Belém", "troca o nome por Ana", "limpa o campo Busca": the field and all it should hold then.
+    /// Nil unless exactly one field has that name, so the request goes on to be read another way.
+    /// `rest` is the next order, when there is one: "troca o nome por Ana e clica em Salvar".
+    func replacing(in request: String) -> (field: Control, text: String, rest: String)? {
+        let inside = #"(?:(?:tudo|o texto|o conte[uú]do|o que (?:(?:t[aá]|est[aá]|tem|tiver|estiver)(?: escrito)?))\s+)?(?:(?:no|na|em|do|da|de|o|a)\s+)?(?:campo\s+(?:de\s+|do\s+|da\s+)?)?"#
+        let patterns = [
+            #"(?i)^\W*(?:flux\W+)?(?:apagar?|apague|limpar?|limpe|tirar?|tire|remover?|remova|deletar?|delete|esvaziar?|esvazie)\s+"# + inside + #"(.+?)\s*(?:,|\s+e)\s+(?:depois\s+)?(?:escrever?|escreva|colocar?|coloque|botar?|p[oôõ][er]|digitar?|digite)\s+(.+?)(?:\s+(?:no lugar|em vez disso))?[.!]*$"#,
+            #"(?i)^\W*(?:flux\W+)?(?:trocar?|troque|substituir?|substitua|mudar?|mude|alterar?|altere)\s+"# + inside + #"(.+?)\s+(?:por|para|pra)\s+(.+?)[.!]*$"#,
+            #"(?i)^\W*(?:flux\W+)?(?:clear|erase|empty)\s+(?:the\s+)?(.+?)(?:\s+field)?\s+and\s+(?:write|type|put)\s+(.+?)[.!]*$"#,
+            #"(?i)^\W*(?:flux\W+)?(?:replace|change)\s+(?:the\s+)?(.+?)(?:\s+field)?\s+(?:with|to)\s+(.+?)[.!]*$"#,
+            #"(?i)^\W*(?:flux\W+)?(?:limpar?|limpe|esvaziar?|esvazie|clear|empty)\s+(?:the\s+)?"# + inside + #"(.+?)(?:\s+field)?[.!]*$"#,
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern), let match = regex.firstMatch(in: request, range: NSRange(request.startIndex..., in: request)),
+                  let name = Range(match.range(at: 1), in: request) else { continue }
+            // An order after the text or after the name of the field is not part of it.
+            func parts(_ range: Range<String.Index>) -> (String, String) {
+                let whole = request[range], pieces = Clauses.split(String(whole))
+                for piece in pieces.dropFirst() where piece.split(separator: " ").count >= 2 && Agent.looksLikeAnOrder(String(piece)) {
+                    let before = pieces.prefix { $0.startIndex < piece.startIndex }
+                    return (String(piece.base[..<before.last!.endIndex]), String(piece.base[piece.startIndex...]))
+                }
+                return (String(whole), "")
+            }
+            let hasText = match.numberOfRanges > 2
+            let (label, afterName) = hasText ? (String(request[name]), "") : parts(name)
+            let (words, afterText) = hasText ? Range(match.range(at: 2), in: request).map(parts) ?? ("", "") : ("", "")
+            let wanted = QuickCommand.normal(label)
+            let fields = controls.filter { $0.isField && $0.role != "SecureTextField" && QuickCommand.normal($0.label) == wanted }
+            guard fields.count == 1 else { continue }
+            return (fields[0], words.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”' ")), hasText ? afterText : afterName)
+        }
+        return nil
+    }
+
     func writing(in request: String) -> (field: Control, text: String)? {
         let pattern = #"(?i)^\W*(?:flux\W+)?(?:escreve|escreva|digita|digite|coloca|coloque|bota|p[oõ]e|write|type|put)\s+(.+)\s+(?:no|na|em|in the|in|on the)\s+(?:campo\s+(?:de\s+|do\s+|da\s+)?)?([^,;:]+?)[.!]*$"#
         guard let regex = try? NSRegularExpression(pattern: pattern), let match = regex.firstMatch(in: request, range: NSRange(request.startIndex..., in: request)),

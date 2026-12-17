@@ -271,7 +271,7 @@ enum SafetyGate {
     }
 
     /// A page where Return sends what was typed to someone.
-    private static func writesToPeople(_ title: String) -> Bool {
+    static func writesToPeople(_ title: String) -> Bool {
         let title = " \(AppIndex.fold(title).replacingOccurrences(of: #"[^a-z0-9]+"#, with: " ", options: .regularExpression)) "
         return (messagingApps + ["gmail", "instagram", "facebook", "linkedin", "twitter", "x", "threads", "reddit", "chat", "inbox", "caixa de entrada"]).contains { title.contains(" \($0) ") }
     }

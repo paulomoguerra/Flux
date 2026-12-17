@@ -238,7 +238,7 @@ final class CodexSession {
             try? write(["id":id, "result":["success":false, "contentItems":[["type":"inputText","text":"No active turn, unknown tool or concurrent action."]]] as [String:Any]])
             return
         }
-        if !["find","look"].contains(name) { active.acted = true }
+        if !Toolbox.harmless.contains(name) { active.acted = true }
         onCall(name, args)
         toolTask = Task { [weak self] in
             guard let self, self.active === active, !Task.isCancelled else { return }
@@ -247,10 +247,11 @@ final class CodexSession {
             }
             guard self.active === active, !Task.isCancelled else { return }
             self.toolTask = nil
+            if outcome.declined, let added = outcome.addition { self.toolbox.putBack(added) }
             if outcome.declined { active.outcome = .failure(AgentStop.declined) }
             var items = [["type":"inputText", "text":outcome.text]]
             if let image = outcome.imageBase64 { items.append(["type":"inputImage","imageUrl":"data:image/png;base64," + image]) }
-            if let added = outcome.addition { items.append(["type":"inputText", "text":self.toolbox.told(added)]) }
+            for words in [outcome.addition.map(self.toolbox.told), outcome.aside].compactMap({ $0 }) { items.append(["type":"inputText", "text":words]) }
             try? self.write(["id":id, "result":["success":!Toolbox.isFailure(outcome.text) && !outcome.declined, "contentItems":items] as [String:Any]])
         }
     }

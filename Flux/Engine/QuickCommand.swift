@@ -81,7 +81,7 @@ enum QuickCommand: Equatable {
     /// What people say before getting to the order: "tudo bem.", "ô", "mano", "tu pode", "quero que você". It goes only when an order follows,
     /// so "o volume tá alto" and "cara, que dia" stay as they are.
     static func withoutLeadIn(_ text: String) -> String {
-        var text = text.replacingOccurrences(of: #"(?i)^\s*(?:(?:flux|tudo bem|beleza|ok|okay|certo|isso(?: a[ií])?|ent[aã]o|bom|t[aá](?: bom)?|legal|perfeito|show|pronto|valeu|obrigad[oa]|ótimo|alright|right|thanks|great)\s*[.,!]+\s+)+(?=\S)"#,
+        var text = text.replacingOccurrences(of: #"(?i)^\s*(?:(?:flux|tudo bem|beleza|ok|okay|certo|isso(?: a[ií])?|ent[aã]o|bom|t[aá](?: bom)?|legal|boa|massa|top|perfeito|show|pronto|valeu|obrigad[oa]|ótimo|alright|right|thanks|great)\s*[.,!]+\s+)+(?=\S)"#,
                                              with: "", options: .regularExpression)
         let calls = #"(?i)^\s*(?:(?:flux|ô|ó|ei|cara|mano|velho|véi|bicho|gente|olha|a[ií]|ent[aã]o|agora|vai l[aá] e|por favor|por gentileza|please|hey)[\s,]+|(?:tu|você|voce|vc)\s+(?:pode|podia|consegue|poderia)\s+(?:me\s+)?|(?:pode|podia|consegue|dá pra|da pra)\s+(?:me\s+)?|(?:eu\s+)?(?:quero|queria|preciso|gostaria de)\s+(?:que\s+(?:tu|você|voce|vc)\s+)?|não[,.!]+\s+|nao[,.!]+\s+)"#
         while let found = text.range(of: calls, options: .regularExpression) {
@@ -221,7 +221,7 @@ enum QuickCommand: Equatable {
         // "Vola para baixo" and "bola para cima" are how a soft R comes out of the recognizer; with a direction after it, it is "rola".
         let said = said.replacingOccurrences(of: #"^(?:vola|bola|hola|ola|rolla|roda|rolo) (?=(?:a pagina |a tela )?(?:para |pra )(?:baixo|cima))"#, with: "rola ", options: .regularExpression)
         if let end = firstMatch(#"^(?:vai|va|volta|rola|desce|sobe|go)(?: ate| la)?(?: o| pro| para o| pra| to the| ao)? (?:la )?(final|fim|rodape|topo|comeco|inicio|bottom|top)(?: (?:da|de|of the) (?:pagina|tela|page))?$"#, said)?[1],
-           said.contains("pagina") || said.contains("tela") || said.contains("page") || !said.hasPrefix("volta") && !said.hasPrefix("vai") {
+           said.contains("pagina") || said.contains("tela") || said.contains("page") || said.hasPrefix("vai") && ["final", "fim", "rodape", "topo"].contains(end) || !said.hasPrefix("volta") && !said.hasPrefix("vai") {
             return .scroll(["final", "fim", "rodape", "bottom"].contains(end) ? .down : .up, .edge)
         }
         if let way = firstMatch(#"^(?:da|de|faz|make)? ?(?:um |uma |a )?(?:scroll|rolada|rolagem)(?: (?:para |pra )?(baixo|cima|up|down))?$"#, said)?[1], said != "scroll" || way.isEmpty {

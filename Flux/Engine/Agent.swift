@@ -304,7 +304,7 @@ final class Agent {
         "muda", "mude", "mudar", "gira", "gire", "vira", "vire", "duplica", "duplique", "exporta", "exporte", "compartilha", "compartilhe", "ejeta", "ejete", "esvazia", "esvazie",
         "bloqueia", "bloqueie", "favorita", "favorite", "curte", "curta", "tira", "tire", "esconde", "esconda", "oculta", "oculte", "exibe", "exiba", "pula", "pule", "acende", "acenda",
         "deixa", "deixe", "ajusta", "ajuste", "roda", "rode", "executa", "execute", "instala", "instale", "compra", "compre", "paga", "pague",
-        "adiciona", "adicione", "minimiza", "maximiza", "atualiza", "atualize", "imprime", "imprima", "encaminha", "encaminhe", "arquiva", "arquive",
+        "remove", "remova", "limpa", "limpe", "clear", "download", "print", "refresh", "reload", "adiciona", "adicione", "minimiza", "maximiza", "atualiza", "atualize", "imprime", "imprima", "encaminha", "encaminhe", "arquiva", "arquive",
         "open", "close", "quit", "click", "press", "tap", "type", "search", "google", "turn", "raise", "lower", "mute", "unmute",
         "set", "launch", "start", "switch", "save", "create", "send", "scroll", "select", "go", "navigate",
         "undo", "redo", "copy", "paste", "attach", "write", "reply", "delete", "play", "drag", "rename",

@@ -83,8 +83,8 @@ struct UndoLog {
     static func rest(of value: String, typed: String, before: String?, replaced: Bool) -> String? {
         func plain(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
         let typed = plain(typed)
-        guard !typed.isEmpty else { return nil }
         if replaced { return plain(value) == typed ? before : nil }
+        guard !typed.isEmpty else { return nil }
         let found = value.ranges(of: typed)
         guard found.count == 1 else { return nil }
         let left = value.replacingCharacters(in: found[0], with: "")
@@ -215,7 +215,8 @@ extension Toolbox {
 
         // Setting the whole value drops the formatting of a document, so a long text goes back the way a person would do it:
         // with ⌘Z, and only while nothing was written after Flux, because the steps to undo are shared with the user's own.
-        if control.role != "TextArea" || rest.isEmpty {
+        // A text Flux put in place of another was already set whole.
+        if control.role != "TextArea" || rest.isEmpty || replaced {
             _ = await execute("type_text", ["row": .number(Double(control.row)), "text": .string(rest), "replace": .bool(true)], ordered: true)
             for wait in [80, 250, 500] {
                 try? await Task.sleep(for: .milliseconds(wait))

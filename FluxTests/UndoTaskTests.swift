@@ -19,6 +19,7 @@ struct UndoTaskTests {
         // Written by the user afterwards: that part stays.
         #expect(UndoLog.rest(of: "Lista: pão e leite", typed: "pão", before: "Lista: ", replaced: false) == "Lista:  e leite")
         #expect(UndoLog.rest(of: "novo", typed: "novo", before: "antigo", replaced: true) == "antigo")
+        #expect(UndoLog.rest(of: "", typed: "", before: "antigo", replaced: true) == "antigo")
         #expect(UndoLog.rest(of: "novo e mais", typed: "novo", before: "antigo", replaced: true) == nil)
         #expect(UndoLog.rest(of: "pão e pão", typed: "pão", before: nil, replaced: false) == nil)
         #expect(UndoLog.rest(of: "outra coisa", typed: "pão", before: "", replaced: false) == nil)

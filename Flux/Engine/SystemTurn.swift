@@ -392,11 +392,24 @@ final class SystemTurn {
     }
 
     /// Only a single, explicitly indicated control can be the subject of "clica nele".
+    /// A question is being answered: nothing may be pressed or written.
+    private var onlyAnswers = false
     private var pointed: (control: Screen.Control, window: Toolbox.Target, title: String, at: Date)?
 
     /// Do dependent steps in order. A failed opening must never send the rest to the previous app.
-    func run(_ request: Request, onPartial: @escaping @MainActor (String) -> Void) async throws -> String {
-        let pt = request.language == .pt
+    func run(_ heard: Request, onPartial: @escaping @MainActor (String) -> Void) async throws -> String {
+        let pt = heard.language == .pt
+        var request = heard
+        onlyAnswers = false
+        if heard.started.isEmpty, !heard.correcting {
+            switch Utterance.read(heard.text) {
+            case .talk: throw NothingAsked()
+            // With an order behind it, the question is one part of the request and each part is read by itself.
+            case .question: onlyAnswers = !Utterance.hasOrderAfterQuestion(heard.text)
+            case .order(let order): request.text = order
+            case .unsure: break
+            }
+        }
         replacing = request.correcting
         followedSkill = false
         let prior = pointed
@@ -411,9 +424,17 @@ final class SystemTurn {
         }
         if let exact = QuickAnswer.reply(to: request.text, language: request.language) { return exact }
         if let response = try await videoMode(request.text, pt) { return response }
+        if !onlyAnswers, let (response, rest) = try await refill(request.text, pt) {
+            guard !rest.isEmpty else { return response }
+            var next = heard
+            next.text = rest
+            do { return response + " " + (try await run(next, onPartial: onPartial)) }
+            catch let left as NeedsBrain { throw NeedsBrain(done: [response] + left.done, rest: left.rest) }
+        }
 
-        let reading = QuickCommand.read(request.text) { AppIndex.shared.bundleID(for: $0) }
-        let clauses = Self.clauses(reading.rest)
+        // "Qual a diferença entre Salvar e Anexar?" is one question, and "Anexar" in it is no order.
+        let reading = onlyAnswers ? .init(commands: [], rest: request.text) : QuickCommand.read(request.text) { AppIndex.shared.bundleID(for: $0) }
+        let clauses = onlyAnswers ? [request.text] : Self.clauses(reading.rest)
         var replies: [String] = [], problems: [TurnProblem] = []
         for (index, command) in reading.commands.enumerated() {
             try Task.checkCancellation()
@@ -450,6 +471,12 @@ final class SystemTurn {
 
     /// One part of a request, from the surest way to do it to the least sure. Throws `foundNothing` when it is left for another brain.
     private func done(_ clause: String, _ request: Request, _ pt: Bool, onPartial: @escaping @MainActor (String) -> Void) async throws -> String {
+        if onlyAnswers {
+            lastCommand = nil
+            lastSkill = nil
+            if Guide.target(in: clause) != nil, let shown = try await show(clause, pt) { return shown }
+            return try await answer(clause, request, onPartial)
+        }
         // "… e abaixa o volume" after a skill or a message is the same command it is at the start.
         if clause != request.text, let response = try await videoMode(clause, pt) { return response }
         let commands = QuickCommand.read(clause) { AppIndex.shared.bundleID(for: $0) }
@@ -472,6 +499,7 @@ final class SystemTurn {
             if let shown = try await show(clause, pt) { return shown }
             return try await answer(clause, request, onPartial)
         }
+        if let (filled, rest) = try await refill(clause, pt), rest.isEmpty { return filled }
         if let written = try await message(clause, pt) { return written }
         if let opened = try await menu(clause, pt) { return opened }
         if let control = try await pointedAt(clause, pt) { return try await pressed(control, pt) }
@@ -489,7 +517,7 @@ final class SystemTurn {
         }
         if Guide.mayMeanOpening(clause), let shown = try await show(clause, pt) { return shown }
         guard !request.knownOnly else { throw TurnProblem(text: "", foundNothing: true) }
-        if SystemBrain.isAvailable, await SystemBrain.route(clause) == .order { return try await act(clause, pt).joined(separator: " ") }
+        if SystemBrain.isAvailable, await Utterance.mayAct(clause) { return try await act(clause, pt).joined(separator: " ") }
         return try await answer(clause, request, onPartial)
     }
 
@@ -553,6 +581,7 @@ final class SystemTurn {
         let value = decision.value, target = decision.target
         switch decision.action {
         case .reply, .clarify: return value
+        case .listen: return ""
         case .memory, .recall_task: throw TerraDecision.Invalid.malformed
         case .open_app:
             if let id = AppIndex.shared.bundleID(for: value) {
@@ -564,6 +593,7 @@ final class SystemTurn {
             let result = await toolbox.execute("scroll", ["direction": .string(value), "amount": .string(target)])
             try check(result, pt)
             if let page = result.pageScroll { return page.message(pt: pt) }
+            if let view = result.viewScroll { return view.message(pt: pt) }
             if let scroll = result.chatScroll { return scroll.message(pt: pt) }
             return pt ? (value == "down" ? "Rolei para baixo." : "Rolei para cima.") : "Scrolled \(value)."
         case .set_volume:
@@ -900,7 +930,7 @@ final class SystemTurn {
 
     /// A window of conversations with people. A field to write in is not enough: assistants and comment boxes have one too.
     private static func isChat(_ screen: Screen) -> Bool { screen.chatName != nil || isChatApp(screen.app) }
-    private static func isChatApp(_ name: String) -> Bool { chatApps.contains { QuickCommand.normal(name).contains($0) } }
+    static func isChatApp(_ name: String) -> Bool { chatApps.contains { QuickCommand.normal(name).contains($0) } }
 
     /// Goes to the app where a conversation is asked for, and returns the request without the app's name.
     private func inChatApp(_ said: String, _ pt: Bool) async throws -> String {
@@ -1217,6 +1247,7 @@ final class SystemTurn {
         lastCommand = command
         lastSkill = nil
         if let page = outcome.pageScroll { return page.message(pt: pt) }
+        if let view = outcome.viewScroll { return view.message(pt: pt) }
         if let scroll = outcome.chatScroll { return scroll.message(pt: pt) }
         return Self.told(command, pt)
     }
@@ -1231,6 +1262,7 @@ final class SystemTurn {
         if outcome.declined { throw AgentStop.declined }
         try Task.checkCancellation()
         if let page = outcome.pageScroll, !page.succeeded { throw TurnProblem(text: page.message(pt: pt)) }
+        if let view = outcome.viewScroll, !view.succeeded { throw TurnProblem(text: view.message(pt: pt)) }
         if let scroll = outcome.chatScroll, !scroll.succeeded { throw TurnProblem(text: scroll.message(pt: pt)) }
         if outcome.text.hasPrefix(Toolbox.heldForAddition) {
             throw TurnProblem(text: pt ? "Parei antes de enviar, porque você acrescentou algo ao pedido." : "I stopped before sending, because you added something to the request.")
@@ -1470,6 +1502,26 @@ final class SystemTurn {
             try await Task.sleep(for: .milliseconds(150))
         } while Date() < end
         throw TurnProblem(text: pt ? "Não achei “\(names[0].replacingOccurrences(of: "*", with: ""))” na janela." : "I could not find “\(names[0].replacingOccurrences(of: "*", with: ""))” in the window.", foundNothing: true)
+    }
+
+    /// Puts new text in place of what a named field holds. A conversation has its own rules about drafts and is left to them.
+    /// `rest` is what else was asked for after it.
+    private func refill(_ text: String, _ pt: Bool) async throws -> (told: String, rest: String)? {
+        // Looked at only when the words could mean it, because reading the window takes time.
+        guard QuickCommand.normal(text).range(of: #"^(?:apag|limp|tir|remov|delet|esvazi|troc|substitu|mud|alter|clear|erase|empty|replace|change)"#, options: .regularExpression) != nil,
+              !Negation.refuses(text), let screen = await toolbox.read(maxAge: 2), !Self.isChat(screen), !SafetyGate.writesToPeople(screen.title),
+              let order = screen.replacing(in: text) else { return nil }
+        try check(await toolbox.execute("type_text", ["row": .number(Double(order.field.row)), "text": .string(order.text), "replace": .bool(true)], ordered: true), pt)
+        for delay in [80, 200, 400] {
+            try await Task.sleep(for: .milliseconds(delay))
+            guard let now = await toolbox.read()?.refreshed(order.field) ?? toolbox.lastRead?.controls.first(where: { $0.isField && $0.label == order.field.label }) else { continue }
+            if now.value.trimmingCharacters(in: .whitespacesAndNewlines) == order.text {
+                written = (order.field.label, order.text, toolbox.target, nil)
+                if order.text.isEmpty { return (pt ? "Limpei \(order.field.label)." : "Cleared \(order.field.label).", order.rest) }
+                return (pt ? "Troquei \(order.field.label) por “\(order.text)”." : "Changed \(order.field.label) to “\(order.text)”.", order.rest)
+            }
+        }
+        throw TurnProblem(text: pt ? "Não consegui confirmar o texto em \(order.field.label). Confira o campo." : "I could not confirm the text in \(order.field.label). Check the field.")
     }
 
     private func carryOut(_ step: SystemBrain.Step, _ pt: Bool) async throws -> String {

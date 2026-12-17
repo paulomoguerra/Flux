@@ -67,19 +67,21 @@ final class OnDemandRunner {
                     let instructions = TerraDecision.instructions(pt: lang == .pt)
                     var (decision, engine) = try await choose(task, brain: brain, lang: lang, instructions: instructions, context: context, workspace: workspace, answersOnly: answersOnly)
                     // Something said while it was deciding may change the one thing it decided to do, and nothing was done yet.
-                    for _ in 0..<2 where decision.action != .reply && decision.action != .clarify {
+                    for _ in 0..<2 where ![.reply, .clarify, .listen].contains(decision.action) {
                         guard !answersOnly, let added = toolbox.takeUnheard() else { break }
                         (decision, engine) = try await choose(task + "\n" + toolbox.told(added), brain: brain, lang: lang, instructions: instructions, context: context, workspace: workspace, answersOnly: false)
                     }
                     try Task.checkCancellation()
                     Diagnostics.record(.decision, decision.action == .clarify ? .clarification : .ok, operation: decision.action.rawValue, code: engine == "Luna" ? "luna" : brain.rawValue, since: startedAt)
-                    Trace.mark("\(engine) decision: \(decision.action.rawValue)")
+                    Trace.mark("\(engine) decision: \(decision.action.rawValue) \(decision.value.prefix(160))")
                     if answersOnly {
-                        guard decision.action == .reply || decision.action == .clarify else {
+                        guard [.reply, .clarify].contains(decision.action) else {
                             throw TurnProblem(text: lang == .pt ? "Não consegui responder com base na página. Não executei nenhuma ação." : "I could not answer from the page. No action was taken.")
                         }
                         return .finished(decision.value)
                     }
+                    toolbox.brainReads = false
+                    defer { toolbox.brainReads = true }
                     return .finished(try await onDecision(decision, task, lang))
                 }
                 switch brain {
@@ -152,7 +154,7 @@ final class OnDemandRunner {
     }
 
     private func brief(_ kind: JobKind, lang: Lang, workspace: URL?) -> String {
-        let tools = "open_app, find, press, double_click, right_click, scroll, type_text, press_keys, menu, open_url, look, quit_app, set_volume"
+        let tools = "open_app, find, press, double_click, right_click, scroll, type_text, press_keys, menu, open_url, look, quit_app, set_volume, say"
         let language = lang == .pt ? "Brazilian Portuguese" : "English"
         var lines: [String]
         switch kind {

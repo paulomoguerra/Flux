@@ -191,6 +191,13 @@ struct ActionLedger {
             case .changed, .uncertain: .uncertain
             }
         }
+        if let view = outcome.viewScroll {
+            return switch view {
+            case .moved: .done
+            case .stationary: .still
+            case .uncertain: .uncertain
+            }
+        }
         if delivery.lost { return .uncertain }
         guard outcome.declined || outcome.text == "Stopped by the user." || Toolbox.isFailure(outcome.text) else { return .done }
         // An earlier piece of the text went in before this one failed.

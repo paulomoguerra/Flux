@@ -24,6 +24,16 @@ enum Addition {
         return edits.contains(words[0]) || manners.contains(words[0])
     }
 
+    /// "Quanto falta?", "qual é a capital da Austrália?": something to answer on the side. With an order anywhere in it ("pode abrir o
+    /// Safari?", "resume isso e manda pro João") it waits its turn instead, because a side question is never carried out.
+    static func isQuestion(_ text: String) -> Bool {
+        let words = QuickCommand.normal(text).split(separator: " ").map(String.init)
+        let asking: Set<String> = ["qual", "quais", "quanto", "quanta", "quantos", "quantas", "quem", "quando", "onde", "como", "porque", "por", "o", "que", "sera",
+                                   "what", "which", "who", "when", "where", "how", "why", "is", "are"]
+        guard let first = words.first, text.contains("?") || asking.contains(first) && SystemBrain.obviousRoute(text) == .question else { return false }
+        return !words.contains { Agent.isOrderVerb(QuickCommand.imperative($0)) } && OnDemandRequest.named(in: text) == nil
+    }
+
     /// "Não envia ainda", "sem mandar": nothing that cannot be undone may go out on the strength of the first order.
     static func takesBack(_ text: String) -> Bool {
         let words = Set(QuickCommand.normal(text).split(separator: " ").map(String.init))

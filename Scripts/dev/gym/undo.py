@@ -39,3 +39,6 @@ check("write", "", ["escreve Comprar pão no título", "desfaz tudo"], ["tirei o
 check("keeps the rest", "", ["escreve Lista no título", "escreve nova no título", "desfaz tudo"], ["Desfiz"], "title Lista")
 check("draft", "group", ["escreve uma mensagem dizendo que já saí", "desfaz tudo"], ["tirei o texto"], "draft Clube do Livro: ")
 check("sent", "chat", ["manda pro Murilo que já saí", "desfaz tudo"], ["Isto não tem volta: “Enviar”"], "sent Murilo Campos: Já saí")
+check("replaced", "", ["escreve Lista no título", "troca o título por Compras", "desfaz tudo"], ["Troquei Título por “Compras”", "Desfiz"], "title Lista")
+check("cleared", "", ["escreve Lista no título", "limpa o título", "desfaz tudo"], ["Limpei Título", "Desfiz"], "title Lista")
+check("two orders", "", ["troca o título por Compras e clica em Salvar"], ["Troquei Título por “Compras”"], "press Salvar")

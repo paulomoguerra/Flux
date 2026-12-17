@@ -8,8 +8,11 @@ struct ToolOutcome {
     var declined = false
     var chatScroll: ChatViewport.Feedback?
     var pageScroll: PageViewport.Feedback?
+    var viewScroll: ViewScroll?
     /// What the user said meanwhile. Kept apart from `text`, which says how the tool went and may hold words from the screen.
     var addition: String?
+    /// Something they asked meanwhile, ready to be read by the brain at work.
+    var aside: String?
 }
 
 struct ToolParam {
@@ -82,6 +85,7 @@ final class Toolbox {
     private func clearSnapshot() {
         snapshotID = nil
         rows = [:]
+        fields = [:]
         scrollRow = nil
         screen = nil
         screenTarget = nil
@@ -101,10 +105,16 @@ final class Toolbox {
     func startTask(_ text: String, continuing: Bool = false) {
         request = text
         rowsAreFresh = false
+        unreadable = []
         ledger.reset()
         if !continuing { undo.begin(text) }
+        listed = nil
         additions = []
         unheard = []
+        asides = []
+        handed = []
+        reminder = nil
+        brainReads = true
         additionCode = String(UUID().uuidString.prefix(6))
     }
 
@@ -115,12 +125,37 @@ final class Toolbox {
     private(set) var additions: [String] = []
     /// Added and not yet handed over.
     private var unheard: [String] = []
+    /// Questions and talk from meanwhile. They change nothing in the job, so nothing waits for them.
+    private var asides: [String] = []
+    /// What was handed over with the answer before this one.
+    private var reminder: String?
+    /// Read by the brain and not yet answered with `say`.
+    private var handed: [String] = []
+    /// False while Flux itself carries out what a brain decided: nobody reads the answers of those tools.
+    var brainReads = true
     /// Marks the user's own words in a tool's answer, so a page that says "the user added" is only a page.
     private(set) var additionCode = ""
 
     func add(_ text: String) {
         additions.append(text)
         unheard.append(text)
+    }
+
+    func ask(_ text: String) { asides.append(text) }
+
+    /// What was not answered by the time the job ended.
+    func takeAsides() -> [String] {
+        defer { (asides, handed) = ([], []) }
+        return handed + asides
+    }
+
+    /// Questions asked meanwhile, as a brain reads them.
+    private func takeQuestions() -> String? {
+        let said = asides
+        guard !said.isEmpty else { return nil }
+        handed += said
+        asides = []
+        return "[\(additionCode)] Meanwhile the user said: “\(said.joined(separator: " "))”. Answer now with the say tool, in one or two short sentences, and go on with the job. It does not change the job. If it turns out to be an order, do it after the job."
     }
 
     /// How words added later reach a brain that only reads the answers of its tools.
@@ -157,6 +192,7 @@ final class Toolbox {
     /// Whether this turn holds an action that failed or whose result is unknown, with nothing after it that made up for it.
     /// To be checked before a model's "done" is passed on.
     var unconfirmedAction: Bool { ledger.unconfirmed }
+    var hasActed: Bool { ledger.acted }
 
     func unsupportedClaim(_ reply: String, for request: String) -> Bool {
         !ledger.acted && Agent.looksLikeAnOrder(request) && Agent.claimsAction(reply)
@@ -196,6 +232,8 @@ final class Toolbox {
     /// Returns nil when the user declined to start the job.
     var delegate: (String) async -> String? = { _ in "No on-demand brain is configured." }
     var onAction: (String) -> Void = { _ in }
+    /// A brain at work has something to tell the user.
+    var onSay: (String) -> Void = { _ in }
     /// An app was just brought forward; macOS announces it a little later.
     var onOpen: (NSRunningApplication) -> Void = { _ in }
 
@@ -215,7 +253,8 @@ final class Toolbox {
                        .init(name: "amount", type: "string", description: "little, normal, lot, or edge for the very top or bottom", required: false)]),
         .init(name: "type_text", description: "Type text into the focused field, or into the field at a row number from find.",
               params: [.init(name: "text", type: "string", description: "Text to type"),
-                       .init(name: "row", type: "integer", description: "Row number of the field", required: false)]),
+                       .init(name: "row", type: "integer", description: "Row number of the field", required: false),
+                       .init(name: "replace", type: "boolean", description: "true to put the text in place of everything the field holds. Needs row. Without it the text is added", required: false)]),
         .init(name: "press_keys", description: "Press a key or shortcut in the current app, e.g. return, escape, tab, cmd+t, cmd+shift+n.",
               params: [.init(name: "keys", type: "string", description: "Key or combination joined with +")]),
         .init(name: "menu", description: "Run a menu bar item of the current app, using the labels as shown on screen.",
@@ -228,7 +267,14 @@ final class Toolbox {
               params: [.init(name: "name", type: "string", description: "App name")]),
         .init(name: "set_volume", description: "Change the Mac's sound volume. Use up or down when the user gives no number.",
               params: [.init(name: "level", type: "string", description: "up, down, mute, unmute, or a number from 0 to 100")]),
+        .init(name: "say", description: "Show the user a short message and keep working. For answering something they said while you work. Not for the final reply.",
+              params: [.init(name: "text", type: "string", description: "One or two short sentences")]),
     ]
+
+    /// A question is being answered by a local model.
+    var onlyReads = false
+    /// Tools that change nothing on the Mac.
+    nonisolated static let harmless: Set<String> = ["find", "look", "say"]
 
     static let delegateSpec = ToolSpec(
         name: "delegate",
@@ -296,6 +342,8 @@ final class Toolbox {
             rowExists: { [rows] in rows[$0] != nil })
     }
 
+    var lastRead: Screen? { screen }
+
     /// Looks for a sheet, alert or panel in the current app. Only asked before a bare Return or Space.
     private func dialogIsOpen() async -> Bool {
         guard let current = target else { return false }
@@ -328,9 +376,27 @@ final class Toolbox {
     }
 
     /// `ordered` means the step comes straight from the user's words, so it is done. Other brains go through the gate.
-    func execute(_ name: String, _ args: [String: JSONValue], ordered: Bool = false) async -> ToolOutcome {
+    func execute(_ name: String, _ given: [String: JSONValue], ordered: Bool = false) async -> ToolOutcome {
+        // Not an action that failed: it never was one, so it leaves no doubt behind.
+        if onlyReads, !ordered, !Self.harmless.contains(name) { return ToolOutcome(text: "Blocked: the user asked a question. Answer it in words and change nothing.") }
         let start = Date()
         let turn = ledger.turn
+        var args = given
+        if !ordered {
+            switch await renumbered(name, given) {
+            case .asGiven: break
+            case .found(let moved): args = moved
+            case .lost(let wanted):
+                // Named after what the brain meant, not after whatever has that number now.
+                if turn == ledger.turn, let action = ActionLedger.Action(tool: name, args: given, app: ledgerApp, control: wanted, weighty: SafetyGate.isRisky(label: wanted.label)) {
+                    ledger.record(action, .refused)
+                }
+                return .init(text: Self.oldRows)
+            }
+        }
+        // The brain still counts by its own listing, so a number found again is good for this one step.
+        let isMoved = args != given
+        defer { if isMoved { rowsAreFresh = false } }
         // Named before it runs, because running it clears the rows.
         let control = args["row"]?.intValue.flatMap { rows[$0] }
         let action = ActionLedger.Action(tool: name, args: args, app: ledgerApp, control: control,
@@ -345,7 +411,7 @@ final class Toolbox {
             result = ToolOutcome(text: refusal)
         } else {
             let note = DeliveryNote()
-            result = await Self.$delivery.withValue(note) { await perform(name, args, ordered: ordered) }
+            result = await Self.$isOrdered.withValue(ordered) { await Self.$delivery.withValue(note) { await perform(name, args, ordered: ordered) } }
             if let action, turn == ledger.turn {
                 let judged = ActionLedger.judge(result, note.value, action: ordered ? nil : action)
                 ledger.record(action, judged, ordered: ordered)
@@ -357,12 +423,20 @@ final class Toolbox {
             }
         }
         let failed = Self.isFailure(result.text)
+        Trace.mark("\(name) → \(result.text.prefix(120))")
         if let step, ledger.turn == turn, !Task.isCancelled {
             onStep(Step(app: target?.appName, text: step.text, ok: !failed && !uncertain && !result.declined, acts: step.acts))
         }
         Diagnostics.record(.tool, Task.isCancelled ? .cancelled : result.declined ? .rejected : uncertain ? .uncertain : failed ? .failed : .ok,
                            operation: name, code: failed ? Diagnostics.reason(result.text) : "none", since: start)
-        if !ordered, takesAdditions, turn == ledger.turn { result.addition = takeUnheard() }
+        if !ordered, takesAdditions, brainReads, turn == ledger.turn {
+            let added = takeUnheard()
+            result.addition = added
+            result.aside = takeQuestions()
+            // A model now and then goes on with the steps it had already planned, so it is told once more with the next answer.
+            if added == nil, let reminder { result.aside = [result.aside, "[\(additionCode)] Remember what the user added: “\(reminder)”."].compactMap { $0 }.joined(separator: "\n") }
+            reminder = added
+        }
         return result
     }
 
@@ -427,15 +501,41 @@ final class Toolbox {
 
         if !ordered, aimed != nil, let refusal = misplaced(name, aimed) { return ToolOutcome(text: refusal) }
         let outcome = await run(name, args, aimed)
-        rowsAreFresh = name == "find" ? !Self.isFailure(outcome.text) : rowsAreFresh && ["look", "set_volume"].contains(name)
+        rowsAreFresh = name == "find" ? !Self.isFailure(outcome.text) : rowsAreFresh && ["look", "say", "set_volume"].contains(name)
         return outcome
     }
+
+    /// The rows as a brain last saw them, which is what its numbers mean.
+    private var listed: (window: Target, title: String, rows: [Int: Row])?
+
+    /// Brains often ask for several steps from one listing: write here, write there, press Save. The first changes the window, and the
+    /// numbers of the rest are then old. The same control is found again by name when it is the only one, in the same window. Anything
+    /// that sends, deletes or pays, and everything in a conversation, still needs a new listing.
+    private func renumbered(_ name: String, _ args: [String: JSONValue]) async -> Renumbering {
+        guard !rowsAreFresh, ["press", "double_click", "right_click", "type_text"].contains(name), let row = args["row"]?.intValue,
+              let listed, let wanted = listed.rows[row] else { return .asGiven }
+        // A field by its name, or a button the user named. Any other press has to be looked at again.
+        let isNamed = !Screen.words(wanted.label).isDisjoint(with: Screen.words(([request] + additions).joined(separator: " ")))
+        guard name == "type_text" ? TreeParser.fields.contains(wanted.role) : isNamed,
+              !wanted.label.isEmpty, listed.rows.values.filter({ $0 == wanted }).count == 1,
+              !SafetyGate.isRisky(label: wanted.label), (args["text"]?.stringValue ?? "").allSatisfy({ !$0.isNewline }),
+              !SystemTurn.isChatApp(listed.window.appName), !SafetyGate.writesToPeople(listed.title),
+              let now = await read(), target == listed.window, now.title == listed.title, now.chatName == nil,
+              !rows.values.contains(where: { ["Sheet", "Dialog", "SystemDialog"].contains($0.role) }) else { return .lost(wanted) }
+        let found = rows.filter { $0.value == wanted }
+        guard found.count == 1, let match = found.first else { return .lost(wanted) }
+        rowsAreFresh = true
+        return .found(args.merging(["row": .number(Double(match.key))]) { $1 })
+    }
+
+    private enum Renumbering { case asGiven, found([String: JSONValue]), lost(Row) }
+    nonisolated private static let oldRows = "The window changed since those rows were listed. Call find again and use the new row number."
 
     /// Why a row chosen by a brain must not be pressed, or nil. Told to click on "enviar", a small model pressed "Conversas" by an old
     /// number and said it had sent the message.
     private func misplaced(_ name: String, _ aimed: Aim?) -> String? {
         guard let aimed, ["press", "double_click", "right_click", "type_text"].contains(name) else { return nil }
-        guard rowsAreFresh else { return "The window changed since those rows were listed. Call find again and use the new row number." }
+        guard rowsAreFresh else { return Self.oldRows }
         if modelDecides { return nil }
         // When the request is made only of simple orders, every press in it has a name.
         let reading = QuickCommand.read(request) { AppIndex.shared.bundleID(for: $0) }
@@ -475,7 +575,12 @@ final class Toolbox {
 
     private func run(_ name: String, _ args: [String: JSONValue], _ aimed: Aim?) async -> ToolOutcome {
         #if DEBUG
-        if ["open_app", "open_url", "quit_app", "set_volume", "delegate", "system", "look"].contains(name),
+        if name == "look" {
+            // Only the practice window, never the real screen.
+            guard let picture = await picture() else { return .init(text: "Could not capture the screen: no image.") }
+            return .init(text: "A picture of the window in front is attached in the next message.", imageBase64: picture.data.base64EncodedString())
+        }
+        if ["open_app", "open_url", "quit_app", "set_volume", "delegate", "system"].contains(name),
            let outcome = held(name, args.sorted { $0.key > $1.key }.compactMap(\.value.stringValue).joined(separator: " ")) { return outcome }
         #endif
         switch name {
@@ -504,10 +609,24 @@ final class Toolbox {
                                    code: page.succeeded ? "none" : Diagnostics.reason(page.message(pt: true)))
                 return page.outcome
             }
-            return .init(text: await scroll(direction, amount))
+            return await scroll(direction, amount)
         case "type_text":
-            let text = args["text"]?.stringValue ?? "", replace = args["replace"] == .bool(true)
-            let before = args["row"]?.intValue.flatMap { row in screen?.controls.first { $0.row == row } }?.value
+            var text = args["text"]?.stringValue ?? "", replace = args["replace"] == .bool(true)
+            let field = args["row"]?.intValue.flatMap { fields[$0] }
+            if replace {
+                guard aimed != nil else { return .init(text: "Give the row of the field to replace its text.") }
+                // Flux's own message flows know whose draft it is. A brain does not.
+                if args["replace"] != nil, !isOrdered, SystemTurn.isChatApp(target?.appName ?? "") || SafetyGate.writesToPeople(windowTitle), field?.value.isEmpty == false {
+                    return .init(text: "Blocked: this field may hold a draft of the user's. Write without replace, or ask.")
+                }
+            }
+            let before = field?.value
+            // A web page puts the caret at the start of a field that already has something, and the new text came out before the old.
+            // The address bar is the browser's own, and there the new address takes the place of the old one by itself.
+            if !replace, aimed != nil, let current = target, SafetyGate.isBrowser(current.appName), let field, !field.value.isEmpty, !["TextArea", "SecureTextField"].contains(field.role),
+               !AppIndex.fold(field.label).contains(/endereco|address|barra de pesquisa|search or type/) {
+                (text, replace) = (field.value + (field.value.hasSuffix(" ") ? "" : " ") + text, true)
+            }
             let result = await typeText(text, into: aimed, replace: replace)
             // What landed is what counts, also when it was stopped halfway.
             if let landed, let current = target, let window = current.windowID {
@@ -521,6 +640,14 @@ final class Toolbox {
         case "menu": return .init(text: await menu(args["path"]?.stringValue ?? ""))
         case "open_url": return .init(text: openURL(args["url"]?.stringValue ?? ""))
         case "look": return await look()
+        case "say":
+            let words = (args["text"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { return .init(text: "Give the text to show.") }
+            // What was done is told once, at the end, after it was checked.
+            guard !Agent.claimsAction(words) else { return .init(text: "Blocked: say is not for telling what you did. Put that in the final reply.") }
+            handed = []
+            onSay(String(words.prefix(400)))
+            return .init(text: "Shown. Keep working.")
         case "quit_app": return .init(text: quitApp(args["name"]?.stringValue ?? ""))
         case "set_volume": return .init(text: await setVolume(args["level"]?.stringValue ?? ""))
         case "system":
@@ -598,13 +725,39 @@ final class Toolbox {
         return scored.min { $0.1 < $1.1 }?.0
     }
 
-    private func mainWindow(pid: Int, waitSeconds: Double) async -> (id: Int, title: String)? {
+    nonisolated static func pages(among windows: [[String: Any]]) -> [[String: Any]] {
+        let large = windows.filter { window in
+            let bounds = window["bounds"] as? [String: Any]
+            return (bounds?["width"] as? NSNumber)?.doubleValue ?? 0 >= 400 && (bounds?["height"] as? NSNumber)?.doubleValue ?? 0 >= 330
+        }
+        return large.isEmpty ? windows : large
+    }
+
+    /// Remembers a window that has nothing to read. True when there is another one to try.
+    private func setAside(_ reply: [String: Any], window: Int) -> Bool {
+        guard SafetyGate.isBrowser(target?.appName ?? ""), (reply["degraded_reason"] as? String)?.hasPrefix("ax_window_unresolved") == true, unreadable.insert(window).inserted else { return false }
+        target?.windowID = nil
+        return true
+    }
+
+    /// `page` asks for the window with the page, even with a question of the browser's in front of it.
+    private func mainWindow(pid: Int, waitSeconds: Double, page: Bool = false) async -> (id: Int, title: String)? {
         let deadline = Date().addingTimeInterval(waitSeconds)
         repeat {
             guard !Task.isCancelled else { return nil }
             let reply = await cua.call("list_windows", ["pid": pid, "session": CuaDriver.session])
-            let windows = (reply["windows"] as? [[String: Any]] ?? []).filter { ($0["layer"] as? NSNumber)?.intValue == 0 }
-            let candidates = Self.contentWindows(windows, browser: SafetyGate.isBrowser(target?.appName ?? windows.first?["app_name"] as? String ?? ""))
+            let every = reply["windows"] as? [[String: Any]] ?? []
+            let isBrowser = SafetyGate.isBrowser(target?.appName ?? every.first?["app_name"] as? String ?? "")
+            // A browser raises its windows to layer 999 while it asks for a permission.
+            let windows = every.filter { window in
+                let layer = (window["layer"] as? NSNumber)?.intValue
+                return layer == 0 || isBrowser && layer == 999
+            }
+            var candidates = Self.contentWindows(windows, browser: isBrowser)
+            let readable = candidates.filter { !unreadable.contains(($0["window_id"] as? NSNumber)?.intValue ?? 0) }
+            if !readable.isEmpty { candidates = readable }
+            // A question asked over the page ("allow the camera?") leaves the page where it was.
+            if page, isBrowser { candidates = Self.pages(among: candidates) }
             let best = candidates.max { rank($0) < rank($1) }
             if let best, let id = (best["window_id"] as? NSNumber)?.intValue {
                 return (id, (best["title"] as? String) ?? "")
@@ -615,13 +768,21 @@ final class Toolbox {
         return nil
     }
 
-    /// Chromium puts its hidden full-screen toolbars above the document as ordinary
-    /// layer-zero windows. Ignore only untitled strips spanning a visible document.
+    /// Windows the driver listed and could not read: they are drawn by the app and have no controls.
+    private var unreadable: Set<Int> = []
+
+    /// Chromium draws small things over the page as ordinary windows: the bar with the address of the link under the pointer, the
+    /// card over a tab, its hidden full-screen toolbars. They come first in the order of windows, so the page itself was never read
+    /// while the pointer rested on a link. None of them has a title, and the ones that ask something (a permission, an alert) do.
     nonisolated static func contentWindows(_ windows: [[String: Any]], browser: Bool) -> [[String: Any]] {
         guard browser, windows.count > 1 else { return windows }
         func size(_ window: [String: Any], _ name: String) -> Double {
             ((window["bounds"] as? [String: Any])?[name] as? NSNumber)?.doubleValue ?? 0
         }
+        func area(_ window: [String: Any]) -> Double { size(window, "width") * size(window, "height") }
+        let titled = windows.filter { $0["is_on_screen"] as? Bool == true && !($0["title"] as? String ?? "").isEmpty }
+        let largest = titled.map(area).max() ?? 0
+        let windows = windows.filter { !($0["title"] as? String ?? "").isEmpty || area($0) * 4 > largest }
         let pages = windows.filter { $0["is_on_screen"] as? Bool == true && size($0, "height") >= 300 && size($0, "width") >= 480 }
         guard !pages.isEmpty else { return windows }
         return windows.filter { strip in
@@ -655,6 +816,13 @@ final class Toolbox {
         return Int(text[range].split(separator: " ")[1])
     }
 
+    /// Reading or scrolling a page is about the page, whatever the browser has in front of it.
+    func aimAtPage() async {
+        guard let current = target, SafetyGate.isBrowser(current.appName),
+              let window = await mainWindow(pid: current.pid, waitSeconds: 1, page: true), target?.pid == current.pid else { return }
+        target?.windowID = window.id
+    }
+
     private func ensureWindow() async -> Target? {
         guard var current = target else { return nil }
         if current.windowID == nil {
@@ -678,7 +846,7 @@ final class Toolbox {
         if !query.isEmpty { args["query"] = query }
 
         var reply = await cua.call("get_window_state", args)
-        if reply["snapshot_id"] == nil {
+        if setAside(reply, window: windowID) || reply["snapshot_id"] == nil {
             target?.windowID = nil
             guard let retried = await ensureWindow(), let newID = retried.windowID else {
                 return "Could not read \(current.appName): \(reply.failureText ?? "its window is gone")."
@@ -694,9 +862,11 @@ final class Toolbox {
         snapshotID = snapshot
         snapshotSession = CuaDriver.session
         rows = parsed.rows
+        fields = Dictionary(parsed.controls.filter(\.isField).map { ($0.row, $0) }, uniquingKeysWith: { first, _ in first })
         let title = (reply["window_title"] as? String) ?? ""
         windowTitle = title
         windowTexts = parsed.texts
+        if let target { listed = (target, title, parsed.rows) }
         if parsed.lines.isEmpty {
             return query.isEmpty
                 ? "The window \"\(title)\" of \(current.appName) shows no readable controls. Try look."
@@ -864,6 +1034,7 @@ final class Toolbox {
     /// Page navigation can replace the entire document without changing the window ID.
     /// Read a new page token before each scroll and never reuse a pre-navigation snapshot.
     private func scrollPage(down: Bool, amount: String) async -> PageViewport.Feedback {
+        await aimAtPage()
         guard let window = await ensureWindow(), let id = window.windowID else { return .unavailable }
         let direction = down ? "down" : "up"
         clearSnapshot()
@@ -898,6 +1069,8 @@ final class Toolbox {
         }
         onAction("scroll \(direction)")
         let edge = amount == "edge"
+        // A PDF, a map or Google Docs draws its page: its texts never move for the reader of the screen, and only the picture tells.
+        let still = await picture().flatMap { PageMotion(png: $0.data) }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(window.pid)
         for attempt in 0..<2 {
             guard !Task.isCancelled, target == window, before.session == CuaDriver.session else { return .changed }
@@ -906,7 +1079,7 @@ final class Toolbox {
             if edge || attempt == 1 {
                 // Page keys must never go to the address bar or an editor.
                 guard !before.page.editing, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(window.pid),
-                      await mainWindow(pid: window.pid, waitSeconds: 0)?.id == id,
+                      await mainWindow(pid: window.pid, waitSeconds: 0, page: true)?.id == id,
                       target == window, !Task.isCancelled else { return .uncertain }
                 args["pid"] = window.pid
                 args["window_id"] = id
@@ -924,7 +1097,7 @@ final class Toolbox {
                 tool = "scroll"
                 args["element_token"] = before.token
                 args["direction"] = direction
-                args["amount"] = amount == "little" ? 4 : amount == "lot" ? 40 : 14
+                args["amount"] = amount == "little" ? min(4, before.page.oneScreen) : amount == "lot" ? 40 : before.page.oneScreen
                 if front { args["delivery_mode"] = "foreground" }
             }
             Diagnostics.record(.navigation, attempt == 0 ? .started : .retry, operation: edge || attempt == 1 ? "page_key" : "web_area", code: direction)
@@ -945,11 +1118,18 @@ final class Toolbox {
                 case .unknown: stationary = 0
                 }
             }
+            if let still, observation != .changed, target == window, let now = await picture().flatMap({ PageMotion(png: $0.data) }), still != now {
+                if still.moved(to: now, down: down) { return .moved(down: down) }
+                // Something changed and it is not clear what. Scrolling again could skip a part.
+                if observation == .stationary, still.isReplaced(by: now) { return before.page.isMostlyPictures || edge ? .moved(down: down) : .uncertain }
+            }
             // Cua reports "unverifiable" for ordinary Chromium scrolls. Only fresh,
             // matching observations of a stationary page can settle that uncertainty.
             guard observation == .stationary, stationary >= 2, let latest,
                   !result.deliveryLost else { return .uncertain }
-            if attempt == 1 || edge || !front { return result.failureText == nil ? .stationary(down: down) : .refused }
+            // The End key goes to whatever has the focus, which in a PDF or a page with a pane of its own is not what scrolls.
+            if edge { return await scrollToEnd(of: window, from: latest, down: down) ?? .stationary(down: down) }
+            if attempt == 1 || !front { return result.failureText == nil ? .stationary(down: down) : .refused }
             // A refusal or a stationary page can follow back/forward navigation in Chromium.
             // Only a verified stationary document gets one independent page-key attempt.
             before = latest
@@ -957,9 +1137,27 @@ final class Toolbox {
         return .uncertain
     }
 
+    /// Turns the wheel until the picture of the page stops changing. Nil when it never changed.
+    private func scrollToEnd(of window: Target, from view: (page: PageViewport, token: String, session: String), down: Bool) async -> PageViewport.Feedback? {
+        guard var last = await picture().flatMap({ PageMotion(png: $0.data) }) else { return nil }
+        var moved = false
+        for _ in 0..<20 {
+            guard !Task.isCancelled, target == window else { return .changed }
+            let reply = await cua.call("scroll", ["element_token": view.token, "session": view.session, "direction": down ? "down" : "up", "amount": 50,
+                                                  "delivery_mode": "foreground", "post_action_wait": "none"], timeout: 5)
+            if reply.failureText != nil, !reply.mayHaveHappened { break }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return .uncertain }
+            guard let now = await picture().flatMap({ PageMotion(png: $0.data) }) else { break }
+            // A clock or a playing video changes a little of it; a page that goes by changes most.
+            guard last.differs(from: now) || last.moved(to: now, down: down) else { return moved ? .moved(down: down) : nil }
+            (last, moved) = (now, true)
+        }
+        return moved ? .moved(down: down) : nil
+    }
+
     private func scrollRenderedPage(_ window: Target, down: Bool, amount: String) async -> PageViewport.Feedback {
         guard let id = window.windowID, target == window,
-              let initial = await mainWindow(pid: window.pid, waitSeconds: 0), initial.id == id,
+              let initial = await mainWindow(pid: window.pid, waitSeconds: 0, page: true), initial.id == id,
               let before = await picture(), before.windowID == id, before.window.height > 310,
               let baseline = PageMotion(png: before.data), !Task.isCancelled, target == window else { return .unavailable }
         let direction = down ? "down" : "up"
@@ -972,7 +1170,7 @@ final class Toolbox {
         if reply.failureText != nil, !reply.mayHaveHappened { return .refused }
         for delay in [80, 220, 360] {
             do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .uncertain }
-            guard target == window, let check = await mainWindow(pid: window.pid, waitSeconds: 0),
+            guard target == window, let check = await mainWindow(pid: window.pid, waitSeconds: 0, page: true),
                   check == initial, let now = await picture(), now.windowID == id, now.window == before.window,
                   let page = PageMotion(png: now.data) else { return .changed }
             if baseline.moved(to: page, down: down) { return .moved(down: down) }
@@ -980,38 +1178,65 @@ final class Toolbox {
         return .uncertain
     }
 
-    private func scroll(_ direction: String, _ amount: String) async -> String {
-        guard ["up", "down"].contains(direction) else { return "Give up or down." }
-        guard await ensureWindow() != nil else { return "There is no window to scroll. Open an app first." }
+    private func scroll(_ direction: String, _ amount: String) async -> ToolOutcome {
+        guard ["up", "down"].contains(direction) else { return .init(text: "Give up or down.") }
+        guard await ensureWindow() != nil else { return .init(text: "There is no window to scroll. Open an app first.") }
         onAction("scroll \(direction)")
-        if amount != "edge" {
-            clearSnapshot()
-            _ = await read()
-        }
+        clearSnapshot()
+        _ = await read()
         defer { clearSnapshot() }
         // A following click must see the page after the scroll.
         screenAt = .distantPast
-        guard let current = target, let windowID = current.windowID else { return "There is no window to scroll." }
+        guard let current = target, let windowID = current.windowID else { return .init(text: "There is no window to scroll.") }
+        let down = direction == "down"
+        func texts() async -> TextPositions? {
+            let reply = await cua.call("get_window_state", ["pid": current.pid, "window_id": windowID, "include_screenshot": false, "tree_format": "elements",
+                                                            "max_elements": 700, "timeout_ms": 1200, "session": "\(CuaDriver.session)-gate"], timeout: 3)
+            guard reply.failureText == nil, let elements = reply["elements"] as? [[String: Any]] else { return nil }
+            return TextPositions(elements: elements + (reply["observations"] as? [[String: Any]] ?? []))
+        }
+        let before = await texts(), seen = await picture().flatMap { PageMotion(png: $0.data) }
+
+        var args: [String: Any] = ["session": CuaDriver.session, "post_action_wait": "none"]
+        let tool: String
         if amount == "edge" {
             // Home and End only move the view. Command-arrow would open the selected item in Finder.
-            let reply = await act("press_key", ["pid": current.pid, "window_id": windowID, "key": direction == "up" ? "home" : "end", "session": CuaDriver.session, "post_action_wait": "none"])
-            if let failure = reply.failureText { return "Could not scroll: \(failure.prefix(200))." }
-            return "Scrolled to the \(direction == "up" ? "top" : "bottom")."
-        }
-        var args: [String: Any] = ["direction": direction, "session": CuaDriver.session, "post_action_wait": "none"]
-        if let snapshotID, let scrollRow {
-            args["session"] = snapshotSession
-            args["element_token"] = "\(snapshotID):\(scrollRow)"
-            args["amount"] = amount == "little" ? 4 : amount == "lot" ? 40 : 14
+            tool = "press_key"
+            args.merge(["pid": current.pid, "window_id": windowID, "key": down ? "end" : "home"]) { $1 }
         } else {
-            args["pid"] = current.pid
-            args["window_id"] = windowID
-            args["by"] = "page"
-            args["amount"] = amount == "lot" ? 3 : 1
+            tool = "scroll"
+            args["direction"] = direction
+            if let snapshotID, let scrollRow {
+                args["session"] = snapshotSession
+                args["element_token"] = "\(snapshotID):\(scrollRow)"
+                args["amount"] = amount == "little" ? 4 : amount == "lot" ? 40 : min(40, max(6, Int((scrollHeight ?? 490) * 0.8 / 28)))
+            } else {
+                args["pid"] = current.pid
+                args["window_id"] = windowID
+                args["by"] = "page"
+                args["amount"] = amount == "lot" ? 3 : 1
+            }
         }
-        let reply = await act("scroll", args)
-        if let failure = reply.failureText { return "Could not scroll: \(failure.prefix(200))." }
-        return "Scrolled \(direction)."
+        let reply = await act(tool, args)
+        if let failure = reply.failureText, !reply.mayHaveHappened { return .init(text: "Could not scroll: \(failure.prefix(200)).") }
+        var result = ViewScroll.uncertain
+        for delay in [60, 140, 260, 400] {
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .init(text: "Stopped by the user.") }
+            guard target?.pid == current.pid else { break }
+            let now = await texts()
+            let moved = if let before, let now { before.movement(to: now, down: down) } else { PageViewport.Movement.unknown }
+            // Other lines in the place of all the old ones, in the words and in the picture: a jump longer than the window.
+            let jumped = if let before, let now { before.isReplaced(by: now) } else { false }
+            if moved == .requested { result = .moved(down: down); break }
+            // Few texts, or all of them new: the picture decides.
+            if let seen, let now = await picture().flatMap({ PageMotion(png: $0.data) }) {
+                if seen.moved(to: now, down: down) { result = .moved(down: down); break }
+                if seen == now { result = .stationary(down: down); continue }
+                if jumped, seen.isReplaced(by: now) { result = .moved(down: down); break }
+            }
+            result = moved == .stationary ? .stationary(down: down) : .uncertain
+        }
+        return .init(text: (result.succeeded ? "" : "Could not scroll: ") + result.message(pt: false), viewScroll: result)
     }
 
     // MARK: - Reading the window ahead of time
@@ -1020,6 +1245,12 @@ final class Toolbox {
     private var screenAt = Date.distantPast
     private var screenTarget: Target?
     private var scrollRow: Int?
+    private var scrollHeight: CGFloat?
+    /// What the fields of the last reading hold, whoever asked for it.
+    private var fields: [Int: Screen.Control] = [:]
+    /// Whether the step under way comes from Flux's own flows.
+    @TaskLocal private static var isOrdered = false
+    private var isOrdered: Bool { Self.isOrdered }
     private var prefetching: Task<Void, Never>?
 
     /// Starts reading the window in front while the user is still talking, so the controls are at hand when the words end.
@@ -1046,7 +1277,7 @@ final class Toolbox {
         let args: [String: Any] = ["pid": current.pid, "window_id": windowID, "include_screenshot": false, "max_elements": T3Composer.isT3(current.bundleID) ? 3200 : 900, "timeout_ms": 1500, "tree_format": "both", "session": CuaDriver.session]
         var reply = await cua.call("get_window_state", args)
         guard !Task.isCancelled, target == current else { return nil }
-        if reply["snapshot_id"] == nil {
+        if setAside(reply, window: windowID) || reply["snapshot_id"] == nil {
             target?.windowID = nil
             guard let retried = await ensureWindow(), let newID = retried.windowID else { return nil }
             reply = await cua.call("get_window_state", args.merging(["window_id": newID]) { $1 })
@@ -1058,7 +1289,11 @@ final class Toolbox {
         snapshotID = snapshot
         snapshotSession = CuaDriver.session
         rows = parsed.rows
+        fields = Dictionary(parsed.controls.filter(\.isField).map { ($0.row, $0) }, uniquingKeysWith: { first, _ in first })
         scrollRow = parsed.scrollRow
+        scrollHeight = parsed.scrollRow.flatMap { row in
+            (reply["elements"] as? [[String: Any]])?.first { ($0["element_index"] as? NSNumber)?.intValue == row }.flatMap { Self.rect($0["frame"])?.height }
+        }
         menuTitles = parsed.menus
         for element in reply["elements"] as? [[String: Any]] ?? [] where element["role"] as? String == "AXMenuBarItem" {
             guard let written = element["title"] as? String else { continue }
@@ -1290,7 +1525,7 @@ final class Toolbox {
             let reply = await act("set_value", ["element_token": token, "value": text, "session": args["session"] ?? CuaDriver.session])
             if reply.failureText == nil || reply.mayHaveHappened { landed = text }
             if let failure = reply.failureText { return "Could not type: \(failure.prefix(200))." }
-            return "Typed the text."
+            return isOrdered ? "Typed the text." : "Replaced the text. Check with find that the field shows it."
         }
         // The driver finishes whatever it was given, even after a stop. Short pieces let a stop take effect within a second.
         // Keep a targeted composition on one element token. A later chunk sent to the
@@ -1357,7 +1592,7 @@ final class Toolbox {
     /// The address shown by the browser window in front. Read only to close a page Flux itself opened, and never kept.
     func pageInFront() async -> (window: Int, address: URL)? {
         await waitForWindow(1)
-        guard let current = target, let front = await mainWindow(pid: current.pid, waitSeconds: 0) else { return nil }
+        guard let current = target, let front = await mainWindow(pid: current.pid, waitSeconds: 0, page: true) else { return nil }
         let state = await cua.call("get_window_state", ["pid": current.pid, "window_id": front.id, "include_screenshot": false, "session": CuaDriver.session,
                                                         "tree_format": "elements", "max_elements": 650, "timeout_ms": 1000], timeout: 2)
         let page = (state["elements"] as? [[String: Any]])?.first { $0["role"] as? String == "AXWebArea" }

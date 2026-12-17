@@ -27,6 +27,9 @@ Segure **Option + Espaço**, fale e solte. Um toque rápido alterna a escuta con
 - **T3 Code** — Diga “Escreve assim”. Depois de “Pode ditar”, fale “Ativa as automações”. Confira o texto e diga “Envia”. O Flux verifica se o campo, a conversa e a mensagem continuam iguais antes de acionar a seta. A confirmação do rascunho vale por três minutos.
 - **WhatsApp** — Diga “Rola a conversa para baixo” e depois “Mais um pouco”. Para corrigir o horário de um rascunho, diga “Não, troca 10 por 11”. Envie em um pedido separado.
 - **Navegador** — Pergunte “Sobre o que é essa matéria?” e complemente com “E a Siri?”. Com a memória de tarefas ativa, o Flux confere a página e busca os trechos relevantes por até cinco minutos.
+- **Conversa** — Pergunte “O que você acha desse título?” e o Flux olha a janela e dá uma opinião, sem mexer em nada. Comentários como “Boa” ou “Semana que vem eu envio isso” ficam sem resposta e não viram ação.
+- **Rolar** — “Rola pra baixo” e “Vai pro fim” funcionam com o mouse sobre um vídeo, um link ou uma aba, e em PDFs. O Flux confere se a página se moveu.
+- **Preencher campos** — “Troca Cidade por Natal”, “Apaga o que tá em Nome e escreve Ana”, “Limpa o campo Busca”.
 - **Aviso** — Com a janela na frente, diga “Me avisa quando terminar”, “Me avisa quando aparecer Aprovado” ou “Quando terminar, clica em Publicar”. O Flux diz que a janela parou de mudar, mas não sabe se deu certo. “Para de vigiar” cancela.
 - **Acrescentar no meio** — Enquanto um modelo trabalha, diga “E coloca a data também” ou “Mas não envia ainda”. Uma mensagem mudada assim fica como rascunho até você dizer “Envia”.
 - **Desfazer a tarefa** — “Desfaz tudo” volta o que a última tarefa mudou, só enquanto continua como o Flux deixou, e diz o que não tem volta.

@@ -70,7 +70,7 @@ import Testing
         }
     }
 
-    @Test(arguments: battery)
+    @Test(arguments: everydayBattery)
     func isUnderstoodWithoutAModel(phrase: Phrase) {
         #expect(resolve(phrase.said, on: phrase.front, after: phrase.after) == phrase.wanted)
     }
@@ -213,7 +213,7 @@ private extension EverydayTests.Does {
 
 private typealias Phrase = EverydayTests.Phrase
 
-private let battery: [Phrase] = [opening, closing, scrolling, tabs, pages, editing, sound, light, music, web, video, chats, mac, files, twoOrders, corrections, refusals, talk, followUps].flatMap { $0 }
+let everydayBattery: [EverydayTests.Phrase] = [opening, closing, scrolling, tabs, pages, editing, sound, light, music, web, video, chats, mac, files, twoOrders, corrections, refusals, talk, followUps].flatMap { $0 }
 
 private let opening: [Phrase] = [
     Phrase("abre o Brave", .open(.brave)),

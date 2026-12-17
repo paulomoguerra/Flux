@@ -34,3 +34,27 @@ struct AdditionTests {
         #expect(toolbox.additions.isEmpty && toolbox.additionCode != code)
     }
 }
+
+@MainActor
+struct SideQuestionTests {
+    @Test func onlyAPlainQuestionIsAnsweredOnTheSide() {
+        for text in ["quanto falta?", "qual é a capital da Austrália?", "por que demorou tanto", "isso é normal?"] { #expect(Addition.isQuestion(text), "\(text)") }
+        for text in ["Pode abrir o Safari?", "Boa, agora fecha o Safari", "Resume esse e-mail e manda pro João", "valeu", "quando terminar abre o Notas", "dá pra clicar em Salvar?"] {
+            #expect(!Addition.isQuestion(text), "\(text)")
+        }
+    }
+
+    @Test func aQuestionNobodyAnsweredComesBack() async {
+        let toolbox = Toolbox()
+        toolbox.startTask("escreve um bilhete")
+        toolbox.takesAdditions = true
+        toolbox.ask("quanto falta?")
+        _ = await toolbox.execute("say", ["text": .string("")])
+        #expect(toolbox.takeAsides() == ["quanto falta?"])
+        toolbox.ask("quanto falta?")
+        let blocked = await toolbox.execute("say", ["text": .string("Enviei a mensagem.")])
+        #expect(Toolbox.isFailure(blocked.text))
+        _ = await toolbox.execute("say", ["text": .string("Falta pouco.")])
+        #expect(toolbox.takeAsides().isEmpty)
+    }
+}

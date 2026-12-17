@@ -21,7 +21,7 @@ final class TaskMemory {
             actions.contains("play_voice_note") || QuickCommand.normal(request).contains(/\b(?:audio|voice message|voice note|mensagem de voz)\b/)
         }
         var performedAction: Bool {
-            actions.contains { !["find","look"].contains($0) }
+            actions.contains { !Toolbox.harmless.contains($0) }
         }
         var work: Bool { performedAction || !completed || messaging || involvesAudio }
         /// Flux answered with a question instead of acting.
