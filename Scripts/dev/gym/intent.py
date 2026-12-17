@@ -71,7 +71,7 @@ def run(provider, CASES):
     try:
         for index, (wanted, said) in enumerate(CASES):
             before = len(events.read_text().splitlines())
-            result = subprocess.run([flux, "--headless", "--profile", f"Intent{provider}", *(["--brain", provider, "--first"] if provider in ("codex", "claude") else []), "--text", said],
+            result = subprocess.run([flux, "--headless", "--profile", f"Intent{provider}", *(["--brain", provider, "--first", "--codex-model", os.environ.get("MODEL", "gpt-6.2-sol")] if provider in ("codex", "claude") else []), "--text", said],
                                     env=env, capture_output=True, text=True, timeout=120)
             time.sleep(0.3)
             done = [line.split(" ", 1)[1] for line in events.read_text().splitlines()[before:]

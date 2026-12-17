@@ -62,6 +62,17 @@ struct Screen: Equatable {
         return wanted.isEmpty ? nil : Self.same(controls.filter { $0.isEnabled && QuickCommand.normal(Self.title($0)) == wanted || $0.isEnabled && QuickCommand.normal($0.label) == wanted })
     }
 
+    /// For a model that named a control nobody has: how many have the name, and which names come close.
+    func clue(about name: String) -> String {
+        let wanted = QuickCommand.normal(name), words = wanted.split(separator: " ").filter { $0.count > 2 }.map { String($0.prefix(5)) }
+        let named = controls.filter { QuickCommand.normal($0.label) == wanted || QuickCommand.normal(Self.title($0)) == wanted }
+        if named.count > 1 { return "\(named.count) controls are called “\(name)”: find shows each with what is around it." }
+        if let one = named.first, !one.isEnabled { return "“\(one.label)” is there and is dimmed, so it cannot be pressed now." }
+        let near = controls.filter { control in control.isEnabled && words.contains { QuickCommand.normal(control.label).contains($0) } }.map(\.label)
+        let shown = Array(NSOrderedSet(array: near).compactMap { $0 as? String }.prefix(8))
+        return shown.isEmpty ? "No name comes close to “\(name)”." : "Names that come close: " + shown.map { "“\($0.prefix(60))”" }.joined(separator: ", ") + "."
+    }
+
     /// The single control with this name, read as a person would: accents, case and a trailing "button" do not matter.
     /// Nil when none or several match, because a guess between two is not an obvious press.
     func control(named name: String) -> Control? {

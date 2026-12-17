@@ -79,10 +79,17 @@ enum SafetyGate {
     private static let modifierNames: Set<String> = ["cmd", "shift", "option", "ctrl", "fn"]
 
     static func parseKeys(_ keys: String) -> KeyCombo {
-        let parts = keys.lowercased()
+        // In “cmd+,” and “cmd+-” the last sign is the key, not one more separator.
+        var keys = keys.lowercased().trimmingCharacters(in: .whitespaces), sign: String?
+        if keys.count > 1, let last = keys.last, "+-,".contains(last), let before = keys.dropLast().last, "+- ".contains(before) {
+            // “plus” is the key with “=” on it.
+            sign = last == "+" ? "=" : String(last)
+            keys = String(keys.dropLast(2))
+        }
+        let parts = keys
             .split(whereSeparator: { $0 == "+" || $0 == " " || $0 == "-" || $0 == "," })
             .map { keyAliases[String($0)] ?? String($0) }
-        return KeyCombo(modifiers: parts.filter(modifierNames.contains), key: parts.first { !modifierNames.contains($0) })
+        return KeyCombo(modifiers: parts.filter(modifierNames.contains), key: parts.first { !modifierNames.contains($0) } ?? sign)
     }
 
     static func isRisky(label: String) -> Bool {

@@ -204,6 +204,12 @@ final class Toolbox {
     /// Whether this turn holds an action that failed or whose result is unknown, with nothing after it that made up for it.
     /// To be checked before a model's "done" is passed on.
     var unconfirmedAction: Bool { ledger.unconfirmed }
+
+    /// Whether a reply may be told. When a thing was turned down, saying so and why is better than “I could not verify”.
+    func mayTell(_ reply: String) -> Bool {
+        guard ledger.unconfirmed else { return true }
+        return ledger.onlyTurnedDown && (Agent.admitsFailure(reply) && !Agent.claimsAction(reply) || ledger.acted && (Agent.admitsFailure(reply) || reply.contains("?")))
+    }
     var hasActed: Bool { ledger.acted }
 
     func unsupportedClaim(_ reply: String, for request: String) -> Bool {

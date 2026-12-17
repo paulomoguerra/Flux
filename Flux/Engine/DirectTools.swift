@@ -37,15 +37,15 @@ extension Toolbox {
               params: [.init(name: "name", type: "string", description: "Exact name given by shortcuts")]),
     ]
     /// Everything Codex and Claude get.
-    static let all = specs + direct
-    nonisolated static let directReads: Set<String> = ["calendar_events", "reminders", "notes_find", "read_page", "shortcuts"]
+    static let all = specs + direct + (CodeThreads.isAvailable ? coding : [])
+    nonisolated static let directReads: Set<String> = ["calendar_events", "reminders", "notes_find", "read_page", "shortcuts", "code_threads", "code_read"]
 
     func runDirect(_ name: String, _ args: [String: JSONValue]) async -> ToolOutcome? {
-        guard Self.direct.contains(where: { $0.name == name }) else { return nil }
+        guard (Self.direct + Self.coding).contains(where: { $0.name == name }) else { return nil }
         func text(_ key: String) -> String { (args[key]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         #if DEBUG
         // A test never reaches the real calendar, notes or Shortcuts of whoever runs it.
-        if Self.onlyApp != nil, name != "read_page" {
+        if Self.onlyApp != nil, name != "read_page", !(name.hasPrefix("code_") && ProcessInfo.processInfo.environment["FLUX_T3_HOME"] != nil) {
             let given = args.keys.sorted().map { "\($0)=\(text($0))" }.joined(separator: " ").replacingOccurrences(of: "\n", with: " / ")
             if let outcome = Self.directReads.contains(name) ? nil : held(name, given) { return outcome }
             let file = ProcessInfo.processInfo.environment["FLUX_FIXTURES"].flatMap { FileManager.default.contents(atPath: $0) }
@@ -100,6 +100,8 @@ extension Toolbox {
             case "shortcuts":
                 let names = await SystemControl.shortcuts()
                 return .init(text: names.isEmpty ? "There is no shortcut on this Mac." : "The user's shortcuts:\n" + names.joined(separator: "\n"))
+            case "code_start", "code_threads", "code_read", "code_send":
+                return .init(text: try await runCoding(name, text, ready: ready))
             default: return .init(text: try await runShortcut(text("name"), ready: ready))
             }
         } catch is CancellationError {
@@ -139,6 +141,7 @@ extension Toolbox {
         "calendar_events": "checking the calendar", "calendar_add": "adding to the calendar", "reminders": "checking reminders",
         "reminder_add": "creating a reminder", "reminder_done": "ticking off a reminder", "notes_find": "looking in Notes",
         "note_add": "writing a note", "mail_draft": "preparing an e-mail", "read_page": "reading a page",
+        "code_threads": "checking the coding threads", "code_read": "reading a coding thread",
     ]
 
     /// Through the mail app the user chose, which needs no permission and shows the draft.

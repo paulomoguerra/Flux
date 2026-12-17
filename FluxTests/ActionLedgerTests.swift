@@ -179,6 +179,24 @@ import Testing
         #expect(ledger.refusal(of: save) == nil)
     }
 
+    @Test func aKnownRefusalMayBeToldButNotDressedUp() {
+        for said in ["Não há um projeto chamado Sorveteria no T3 Code.", "Não consegui marcar: o Flux não pode usar o calendário.", "Em qual projeto?", "There is no agent called Windsurf."] {
+            #expect(Agent.admitsFailure(said), "\(said)")
+        }
+        for said in ["Dentista na agenda para amanhã.", "Abri a thread.", "Thread lançada na Padaria.", "Lancei a thread no Codex. Quer mais alguma coisa?", "A thread está aberta no Codex. Algo mais?"] { #expect(!Agent.admitsFailure(said), "\(said)") }
+        for said in ["Lancei a thread no Codex.", "A thread foi lançada no Codex.", "Started the thread."] { #expect(Agent.claimsAction(said), "\(said)") }
+        #expect(Agent.asksToRecord("lança uma thread no Codex pra revisar os testes"))
+        let event = ActionLedger.Action(tool: "calendar_add", args: ["title": .string("x")], app: "", control: nil, weighty: false)!
+        var ledger = ActionLedger()
+        ledger.record(event, .refused)
+        #expect(ledger.unconfirmed && ledger.onlyTurnedDown)
+        ledger.record(press("Enviar", weighty: true), .failed)
+        #expect(!ledger.onlyTurnedDown)
+        var lost = ActionLedger()
+        lost.record(event, .uncertain)
+        #expect(!lost.onlyTurnedDown)
+    }
+
     @Test func staleRowsAreNotCountedAsFailures() {
         var ledger = ActionLedger()
         for _ in 0..<4 { ledger.record(press("Salvar"), .refused) }

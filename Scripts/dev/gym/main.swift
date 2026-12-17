@@ -66,6 +66,41 @@ struct Gym: View {
     }
 }
 
+/// Controls whose names are not the ones people say: repeated in every row, long, described by a picture. GYM=clicks opens this one.
+struct Clicks: View {
+    @State private var last = "Nada ainda"
+    private func hit(_ what: String) { last = "Feito: \(what)"; note("press \(what)") }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Documentos").font(.title2)
+            HStack {
+                Button("Novo") { hit("novo") }.accessibilityLabel("Criar novo documento em branco")
+                Button { hit("filtros") } label: { Image(systemName: "line.3.horizontal.decrease.circle") }.accessibilityLabel("Abrir painel de filtros, 3 ativos")
+                Button { hit("ajustes") } label: { Image(systemName: "gearshape") }.accessibilityLabel("Preferências")
+                Button { hit("tema") } label: { Image(systemName: "moon") }.accessibilityLabel("Alternar aparência")
+                Button("Publicar tudo") { hit("publicar") }
+            }
+            ForEach(["Relatório de vendas", "Contrato da loja", "Planilha de custos"], id: \.self) { name in
+                HStack {
+                    Text(name).frame(width: 200, alignment: .leading)
+                    Button("Baixar") { hit("baixar \(name)") }
+                    Button("Compartilhar") { hit("compartilhar \(name)") }
+                }
+            }
+            HStack {
+                Button("Workspaces") { hit("workspaces") }
+                Button("Pull requests") { hit("pulls") }
+                Button("Página 2") { hit("pagina 2") }
+                Button("Página 3") { hit("pagina 3") }
+            }
+            Text(last)
+            Spacer()
+        }
+        .padding(18).frame(width: 620, height: 420).onAppear { note("ready") }
+    }
+}
+
 /// Like WhatsApp: the send button exists only while something is written, and the header says who the conversation is with.
 /// GYM=chat opens this one. GYM=deaf does too, with a send button that ignores presses.
 struct Chat: View {
@@ -341,7 +376,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             window.title = "Practice - YouTube"
             window.contentView = NSHostingView(rootView: PlayerFixture(mode: mode))
         } else {
-            window.contentView = mode.isEmpty ? NSHostingView(rootView: Gym()) : NSHostingView(rootView: Chat(mode: mode))
+            window.contentView = mode.isEmpty ? NSHostingView(rootView: Gym()) : mode == "clicks" ? NSHostingView(rootView: Clicks()) : NSHostingView(rootView: Chat(mode: mode))
         }
         window.orderFrontRegardless()
         let bar = NSMenu()

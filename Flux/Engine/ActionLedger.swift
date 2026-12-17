@@ -79,7 +79,7 @@ struct ActionLedger {
             case "open_app": self.init(kind: .opening, app: "", target: "app \(text("name"))", guarded: false)
             case "open_url": self.init(kind: .opening, app: "", target: "url \(text("url"))", guarded: false)
             case "quit_app": self.init(kind: .quitting, app: "", target: "quit \(text("name"))", guarded: false)
-            case "calendar_add", "reminder_add", "reminder_done", "note_add", "run_shortcut", "mail_draft":
+            case "calendar_add", "reminder_add", "reminder_done", "note_add", "run_shortcut", "mail_draft", "code_start", "code_send":
                 self.init(kind: .record, app: "", target: ([tool] + args.keys.sorted().map { "\($0)=\(text($0))" }).joined(separator: " "))
             case "set_volume": self.init(kind: .sound, app: "", target: "volume", guarded: false)
             default: return nil
@@ -108,6 +108,9 @@ struct ActionLedger {
     /// Whether the model may be about to claim something nobody could confirm: an action with an unknown result, or a
     /// failure that no later success of the same kind made up for.
     var unconfirmed: Bool { !unmet.isEmpty || doubts.contains { !$0.seen } }
+
+    /// What is missing is only an event, a note or a thread that was turned down for a known reason, so nothing is in doubt.
+    var onlyTurnedDown: Bool { unmet == [.record] && !doubts.contains { !$0.seen } }
 
     /// Why a brain may not take this step now, or nil.
     func refusal(of action: Action) -> String? {

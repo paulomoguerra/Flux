@@ -146,7 +146,7 @@ enum Headless {
                 settings.learnSkills = false
                 settings.userName = "Test"
                 settings.modelEffort = .low
-                settings.codexModel = arguments.contains("--luna") ? .luna : .terra
+                settings.codexModel = arguments.contains("--luna") ? .luna : arguments.firstIndex(of: "--codex-model").flatMap { CodexModel(rawValue: arguments[$0 + 1]) } ?? .terra
             }
             settings.firstBrain = arguments.contains("--first") ? .onDemand : .fast
 
@@ -193,7 +193,7 @@ enum Headless {
                     print("— stop pressed after \(stopAfter)s")
                 }
                 try? await Task.sleep(for: .milliseconds(300))
-                while conductor.phase.isBusy || arguments.contains("--watch") && conductor.isWatching {
+                while conductor.phase.isBusy || arguments.contains("--watch") && (conductor.isWatching || CodeThreads.shared.isFollowing) {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
                 flush()

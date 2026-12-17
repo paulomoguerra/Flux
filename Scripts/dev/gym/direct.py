@@ -73,7 +73,7 @@ def run(provider):
     cases = [case for case in CASES if not only or only in case[0]]
     try:
         for said, wanted, answer in cases:
-            result = subprocess.run([flux, "--headless", "--profile", f"Direct{provider}", "--brain", provider, "--first", *sys.argv_extra, "--text", said],
+            result = subprocess.run([flux, "--headless", "--profile", f"Direct{provider}", "--brain", provider, "--codex-model", os.environ.get("MODEL", "gpt-6.2-sol"), "--first", *sys.argv_extra, "--text", said],
                                     env=env, capture_output=True, text=True, timeout=180)
             done = [re.sub(r"^DID [\d.]+ ", "", line) for line in result.stdout.splitlines() if line.startswith("DID ")]
             told = " ".join(line.split("] ", 1)[1] for line in result.stdout.splitlines() if re.match(r"\[(flux|alert)\] ", line))

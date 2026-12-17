@@ -24,6 +24,13 @@ enum Paths {
                                          "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false"]
     /// Codex takes this as an option; it has no environment variable for it.
     static let codexReportsNothing = ["-c", "analytics.enabled=false"]
+    /// The user's Codex skills are for programming. Flux cannot run them, and their list alone made every request some 3,700 tokens longer.
+    static var codexWithoutSkills: [String] {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["FLUX_WITH_SKILLS"] != nil { return [] }
+        #endif
+        return ["-c", "skills.include_instructions=false"]
+    }
 
     static var childEnvironment: [String: String] {
         var env = ProcessInfo.processInfo.environment

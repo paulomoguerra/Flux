@@ -682,7 +682,7 @@ final class SystemTurn {
             return reply
         case .click:
             guard let screen = await toolbox.read(), let item = screen.exactly(value), item.isEnabled else {
-                throw TurnProblem(text: pt ? "Não encontrei um único controle chamado “\(value)”." : "No unique control named “\(value)” was found.")
+                throw TurnProblem(text: pt ? "Não encontrei um único controle chamado “\(value)”." : "No unique control named “\(value)” was found.", notOnScreen: value)
             }
             let before = screen.state
             try check(await toolbox.pressNamed(item), pt)
@@ -692,7 +692,7 @@ final class SystemTurn {
         case .point:
             guard let screen = await toolbox.read(), let control = screen.exactly(value) ?? screen.control(named: value),
                   let bounds = control.frame, Drawing.shared.show([Mark(frame: bounds, label: control.label)]) else {
-                throw TurnProblem(text: pt ? "Não localizei esse controle." : "I couldn't locate that control.")
+                throw TurnProblem(text: pt ? "Não localizei esse controle." : "I couldn't locate that control.", notOnScreen: value)
             }
             return pt ? "Aqui, em \(control.label)." : "Here, at \(control.label)."
         case .mac_control:
@@ -1675,6 +1675,8 @@ struct TurnProblem: LocalizedError {
     var canFindOut = false
     /// A step looked for something that is not there, so nothing was pressed or sent by it.
     var foundNothing = false
+    /// The name a model gave to a control that no single control has. Nothing was pressed, so it may look for itself.
+    var notOnScreen: String?
     var errorDescription: String? { text }
 }
 

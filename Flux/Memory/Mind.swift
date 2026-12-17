@@ -45,6 +45,7 @@ final class Mind {
     var vaultURL: URL { vault.root }
     /// Read every time, so an edit counts from the next request on.
     var soul: String { (try? String(contentsOf: vault.soul, encoding: .utf8)).map(Soul.brief) ?? "" }
+    var workRules: String { (try? String(contentsOf: vault.agents, encoding: .utf8)).map(WorkRules.brief) ?? "" }
     var skillsFolder: URL { vault.skills }
 
     /// Call after the vault folder setting changes.

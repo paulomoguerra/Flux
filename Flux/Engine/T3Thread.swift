@@ -49,6 +49,11 @@ enum T3Thread {
         }
     }
 
+    /// What the command says before anything leaves it. Any other error may have come after T3 Code already had the message.
+    static func isRefusal(_ said: String) -> Bool {
+        said.contains(/(?i)no running T3 Code server|no T3 Code project matches|provider instance .* is (?:disabled|not)|is not advertised|thread .*(?:not found|does not exist|was not found|is no longer available)|no thread|unknown (?:thread|project|provider|model)/)
+    }
+
     static func send(_ text: String, to thread: String) async throws -> Delivery {
         var command = Paths.resolve("t3")
         #if DEBUG
@@ -61,7 +66,6 @@ enum T3Thread {
         do { result = try await ProcessRunner.run(command, ["thread", "send", "--json", thread, "-"], timeout: 25, input: text) }
         catch is ProcessError { throw Problem.unconfirmed }
         if let delivery = receipt(result.stdout) { return delivery }
-        // It speaks of a refusal in words and exits with an error; silence after success is not a receipt.
-        throw result.status == 0 || Task.isCancelled ? Problem.unconfirmed : Problem.unavailable
+        throw result.status != 0 && !Task.isCancelled && isRefusal(result.stderr + result.stdout) ? Problem.unavailable : Problem.unconfirmed
     }
 }

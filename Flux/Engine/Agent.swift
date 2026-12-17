@@ -332,13 +332,23 @@ final class Agent {
     nonisolated static func claimsAction(_ text: String) -> Bool {
         let line = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return line.contains(/^(?:(?:ok|claro|certo|sure)[,!. ]+)?(?:(?:eu |ja |i |i've )*(?:pronto|feito|marquei|agendei|anotei|criei|adicionei|risquei|rascunhei|rodei|ativei|cliquei|apertei|pressionei|enviei|mandei|escrevi|digitei|abri|fechei|apaguei|salvei|rolei|concluido|done|added|created|scheduled|clicked|pressed|sent|typed|opened|closed|deleted|saved|scrolled)|(?:a )?mensagem (?:foi )?enviada|(?:(?:o|a|um|uma) )?(?:lembrete|evento|nota|rascunho|reminder|event|note)\b.{0,60}\b(?:criad|marcad|agendad|adicionad|salv|created|added)[a-z]*|message (?:was )?sent)\b/)
+        return line.contains(/^(?:(?:ok|claro|certo|sure)[,!. ]+)?(?:(?:eu |ja |i |i've )*(?:pronto|feito|lancei|iniciei|comecei|started|launched|marquei|agendei|anotei|criei|adicionei|risquei|rascunhei|rodei|ativei|cliquei|apertei|pressionei|enviei|mandei|escrevi|digitei|abri|fechei|apaguei|salvei|rolei|concluido|done|added|created|scheduled|clicked|pressed|sent|typed|opened|closed|deleted|saved|scrolled)|(?:a )?mensagem (?:foi )?enviada|(?:(?:o|a|um|uma) )?(?:lembrete|evento|nota|rascunho|threads?|reminder|event|note)\b.{0,60}\b(?:criad|marcad|agendad|adicionad|salv|lancad|iniciad|abert|started|launched|created|added)[a-z]*|message (?:was )?sent)\b/)
+    }
+
+    /// Says anywhere that something was done: “A thread está aberta. Quer mais alguma coisa?” is not a question about what is missing.
+    private nonisolated static func saysDone(_ text: String) -> Bool {
+        AppIndex.fold(text).contains(/\b(?:pronto|feito|lancei|iniciei|comecei|abri|criei|marquei|agendei|anotei|adicionei|risquei|(?:lancad|iniciad|abert|criad|marcad|agendad|anotad|adicionad)[oa]s?|na agenda|started|launched|created|added|opened|scheduled|done)\b/)
+    }
+
+    /// Says that something was not done, or asks what is needed for it.
+    nonisolated static func admitsFailure(_ text: String) -> Bool {
+        text.contains("?") && !saysDone(text) || AppIndex.fold(text).contains(/\b(?:nao (?:\w+ )?(?:consegui|deu|da|achei|encontrei|existe|ha|tem|tenho|esta|foi|pude|posso|abri|iniciei|lancei|marquei|criei|anotei)|nenhum|nenhuma|couldn.?t|could not|can.?t|cannot|there(?: i|.)s no|was not|is not|isn.?t|did not|didn.?t)\b/)
     }
 
     /// "Anota", "me lembra de", "agenda": orders that may come anywhere in the sentence and are not about a window.
     nonisolated static func asksToRecord(_ text: String) -> Bool {
         guard !text.contains("?") else { return false }
-        return AppIndex.fold(text).contains(/\b(?:anot(?:a|e|ar)|agend(?:a|e|ar)|marc(?:a|ar)|marque|lembr(?:a|e|ar)|rascunh(?:a|e|ar)|risc(?:a|ar)|risque|remind|schedule|draft|note down)\b/)
+        return AppIndex.fold(text).contains(/\b(?:anot(?:a|e|ar)|agend(?:a|e|ar)|marc(?:a|ar)|marque|lembr(?:a|e|ar)|rascunh(?:a|e|ar)|risc(?:a|ar)|risque|(?:lanc|inici)(?:a|e|ar)\b.*\bthreads?|remind|schedule|draft|note down)\b/)
     }
 
     nonisolated static func soundsLikeAPromise(_ text: String) -> Bool {

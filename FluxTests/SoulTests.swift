@@ -21,14 +21,25 @@ import Testing
         }
     }
 
+    @Test func theRulesTravelOnTheirOwn() {
+        #expect(WorkRules.brief("# Agents\n<!-- nota -->").isEmpty && WorkRules.brief("").isEmpty)
+        for seed in [WorkRules.portuguese, WorkRules.english] {
+            let brief = WorkRules.brief(seed)
+            #expect(brief.contains("never changes what is an order") && !brief.contains("<!--") && !brief.contains("# Agents") && brief.count < 1_700)
+        }
+    }
+
     @Test func theUsersOwnIsNeverWrittenOver() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("soul-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let vault = Vault(root: root)
         vault.prepare()
         #expect(try String(contentsOf: vault.soul, encoding: .utf8) == Soul.seed)
+        #expect(try String(contentsOf: vault.agents, encoding: .utf8) == WorkRules.seed)
+        try "".write(to: vault.agents, atomically: true, encoding: .utf8)
         try "- Fala como pirata.".write(to: vault.soul, atomically: true, encoding: .utf8)
         vault.prepare()
         #expect(try String(contentsOf: vault.soul, encoding: .utf8) == "- Fala como pirata.")
+        #expect(try String(contentsOf: vault.agents, encoding: .utf8).isEmpty)
     }
 }

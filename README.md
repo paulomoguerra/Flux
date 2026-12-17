@@ -35,6 +35,8 @@ Try this first in a disposable chat. A successful submission can start work in t
 | “Desfaz tudo.” | Each thing the last task changed is still as Flux left it. It then says what stayed and what has no way back. |
 | “Marca dentista quinta às 15h.” / “O que eu tenho amanhã?” | The calendar confirmed the event. Also reminders, notes, an e-mail draft that is never sent, and the text of a public page. With Codex or Claude. |
 | “Revisa o pull request e faz o deploy da landing page.” | English words inside Portuguese, with the voice set to Portuguese and English. Whisper hears the sentence again on the Mac, and Codex or Claude gets both readings. |
+| “Abre duas threads na Padaria, uma no Claude Code pra corrigir o login e outra no Pi pra escrever o readme.” | Each coding thread runs apart from Flux in T3 Code, with the agent and model you name, on the project you name. Two on the same project get a copy and a branch each. Flux says when one ends, fails or waits for you. |
+| “Clica nos filtros.” / “Baixa o contrato.” | The control is looked for when it is not called by the name you said. With three Download buttons and no row given, Flux asks which. |
 | “Deixa a sala pronta pra ver um filme.” | One of your Shortcuts plainly does that. One that sends, deletes or buys runs only when you asked for it. |
 | “Onde paramos?” | Local task history contains a relevant request and outcome. |
 
@@ -62,6 +64,7 @@ Install [Cua Driver](https://cua.ai/driver) for desktop control. Grant the drive
 - **Decisions** — Use the macOS model or a local Ollama model. For cloud assistance, sign in to the Claude Code or Codex CLI and select it in Settings. The optional Decisions API has separate billing.
 - **Desktop** — Cua Driver inspects the active window and operates controls. Optional local visual pointing uses the Ollama model `qwen3-vl:2b-instruct`.
 - **Personality** — `~/FluxVault/Soul.md` says how Flux talks with Codex or Claude: tone, humor, when to disagree. Edit it and the next request follows it, or leave it empty to turn it off. It changes the manner and never the rules. It goes along with every request, so put nothing private in it.
+- **Method** — `~/FluxVault/Agents.md`, on the same terms, says how Flux works: look at the calendar before booking, finish the sum, when to ask. In blind comparisons it helped more than the personality did.
 - **Memory** — Flux remembers facts you tell it and routines that worked. The conversation journal and app activity are off until you turn them on. These are plain files on your Mac, most of them Markdown in `~/FluxVault`, and you can turn each one off in Settings. Recent tasks are kept in memory while Flux is open.
 
 ## Privacy
