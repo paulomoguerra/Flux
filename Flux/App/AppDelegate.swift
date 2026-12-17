@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = conductor.settings.codexModel
             _ = conductor.settings.claudeModel
             _ = conductor.settings.modelEffort
+            _ = conductor.settings.appleData
             _ = conductor.settings.shareContext
             _ = conductor.settings.taskMemory
             _ = conductor.settings.workspacePath

@@ -34,6 +34,21 @@ final class NavigationShortcut {
         return TerraDecision(action: .press_keys, value: keys, target: "")
     }
 
+    /// An app to open, a level for the volume or a control called by its very name. Nobody has to interpret "abre o Safari" or
+    /// "clica em Salvar" when there is one Safari and one Salvar.
+    static func plain(_ text: String, apps: (String) -> String?, screen: () async -> Screen?) async -> TerraDecision? {
+        guard order(in: text) != nil, Clauses.split(text).count == 1 else { return nil }
+        switch QuickCommand.parse(text, apps: apps) {
+        case .openApp(let name, _): return TerraDecision(action: .open_app, value: name, target: "")
+        case .volume(let level) where AppIndex.fold(text).contains(/\b(?:volume|som|sound)\b/): return TerraDecision(action: .set_volume, value: level, target: "")
+        case .press(let label):
+            // What sends, deletes or buys is weighed by the brain, with the whole sentence.
+            guard !SafetyGate.isRisky(label: label), let control = await screen()?.exactly(label), !SafetyGate.isRisky(label: control.label) else { return nil }
+            return TerraDecision(action: .click, value: label, target: "")
+        default: return nil
+        }
+    }
+
     /// True when "mais um pouco" would continue a recent scroll and only the window is left to check.
     /// Read the window, then call `resolve` with the updated target.
     func needsWindow(_ text: String, app: Toolbox.Target?, now: Date = Date()) -> Bool {
@@ -60,7 +75,7 @@ final class NavigationShortcut {
     // MARK: - Reading
 
     /// The order in its plain form. `normal` drops quotes and courtesies, so what they say about the request is checked before.
-    private static func order(in text: String) -> String? {
+    static func order(in text: String) -> String? {
         guard !text.contains(where: { "?\"“”".contains($0) }), !Negation.refuses(text) else { return nil }
         // A recognizer often leaves the question mark out of "dá pra descer" and "can you scroll down".
         guard !matches(#"\b(?:da (?:pra|para)|voce pode|can you|could you)\b|\bne\W*$"#, AppIndex.fold(text)) else { return nil }
@@ -77,6 +92,8 @@ final class NavigationShortcut {
     private static let scrollVerbs: Set<String> = ["rola", "role", "rolar", "desce", "desca", "descer", "sobe", "suba", "subir", "vai", "va", "da", "faz", "scroll", "go"]
     private static let upWords: Set<String> = ["cima", "sobe", "suba", "subir", "topo", "comeco", "inicio", "up", "top"]
     private static let downWords: Set<String> = ["baixo", "embaixo", "desce", "desca", "descer", "fim", "final", "rodape", "down", "bottom"]
+
+    static func isScroll(_ text: String) -> Bool { order(in: text).map { scroll($0) != nil || continuations.contains($0) } ?? false }
 
     /// `QuickCommand` takes "rola" alone as down. Here the direction has to be said, and only one of them.
     private static func scroll(_ said: String) -> TerraDecision? {

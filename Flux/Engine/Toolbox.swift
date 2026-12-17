@@ -1087,7 +1087,9 @@ final class Toolbox {
             return ((viewport, "\(snapshot):\(viewport.row)", CuaDriver.session), false)
         }
 
+        let began = ContinuousClock.now
         var first = await capture()
+        let isSlow = began.duration(to: .now) > Self.patience
         for delay in [90, 220] where first.view == nil {
             do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .uncertain }
             first = await capture()
@@ -1100,7 +1102,7 @@ final class Toolbox {
         onAction("scroll \(direction)")
         let edge = amount == "edge"
         // A PDF, a map or Google Docs draws its page: its texts never move for the reader of the screen, and only the picture tells.
-        let still = await picture().flatMap { PageMotion(png: $0.data) }
+        let still = isSlow ? nil : await picture().flatMap { PageMotion(png: $0.data) }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(window.pid)
         for attempt in 0..<2 {
             guard !Task.isCancelled, target == window, before.session == CuaDriver.session else { return .changed }
@@ -1132,11 +1134,14 @@ final class Toolbox {
             }
             Diagnostics.record(.navigation, attempt == 0 ? .started : .retry, operation: edge || attempt == 1 ? "page_key" : "web_area", code: direction)
             let result = await cua.call(tool, args, timeout: 5)
+            if isSlow || nextIsWaiting(), result.failureText == nil { return .unseen(down: down) }
+            let sent = ContinuousClock.now
             var observation: PageViewport.Movement = .unknown
             var latest: View?
             var stationary = 0
             for delay in [60, 110, 190, 260] {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .uncertain }
+                if stationary == 0, sent.duration(to: .now) > Self.patience || nextIsWaiting(), result.failureText == nil { return .unseen(down: down) }
                 guard let after = await capture().view else { stationary = 0; continue }
                 latest = after
                 observation = before.page.movement(to: after.page, down: down)
@@ -1208,12 +1213,20 @@ final class Toolbox {
         return .uncertain
     }
 
+    /// How long reading a window may take before Flux stops checking a scroll. It is usually a tenth of a second.
+    private static let patience: Duration = .milliseconds(1500)
+    /// Whether the user already asked for something else. Then nobody is looking at whether the last scroll arrived.
+    var nextIsWaiting: () -> Bool = { false }
+
     private func scroll(_ direction: String, _ amount: String) async -> ToolOutcome {
         guard ["up", "down"].contains(direction) else { return .init(text: "Give up or down.") }
         guard await ensureWindow() != nil else { return .init(text: "There is no window to scroll. Open an app first.") }
         onAction("scroll \(direction)")
         clearSnapshot()
+        let began = ContinuousClock.now
         _ = await read()
+        // On a Mac that takes this long to say what is on a window, checking would take longer than scrolling by hand.
+        let isSlow = began.duration(to: .now) > Self.patience
         defer { clearSnapshot() }
         // A following click must see the page after the scroll.
         screenAt = .distantPast
@@ -1225,7 +1238,7 @@ final class Toolbox {
             guard reply.failureText == nil, let elements = reply["elements"] as? [[String: Any]] else { return nil }
             return TextPositions(elements: elements + (reply["observations"] as? [[String: Any]] ?? []))
         }
-        let before = await texts(), seen = await picture().flatMap { PageMotion(png: $0.data) }
+        let before = isSlow ? nil : await texts(), seen = isSlow ? nil : await picture().flatMap { PageMotion(png: $0.data) }
 
         var args: [String: Any] = ["session": CuaDriver.session, "post_action_wait": "none"]
         let tool: String
@@ -1249,8 +1262,11 @@ final class Toolbox {
         }
         let reply = await act(tool, args)
         if let failure = reply.failureText, !reply.mayHaveHappened { return .init(text: "Could not scroll: \(failure.prefix(200)).") }
+        if isSlow || nextIsWaiting(), reply.failureText == nil { return .init(text: ViewScroll.unseen(down: down).message(pt: false), viewScroll: .unseen(down: down)) }
         var result = ViewScroll.uncertain
+        let sent = ContinuousClock.now
         for delay in [60, 140, 260, 400] {
+            if result == .uncertain, sent.duration(to: .now) > Self.patience || nextIsWaiting() { result = .unseen(down: down); break }
             do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .init(text: "Stopped by the user.") }
             guard target?.pid == current.pid else { break }
             let now = await texts()

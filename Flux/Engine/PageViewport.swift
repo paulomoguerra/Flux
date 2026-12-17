@@ -34,12 +34,15 @@ struct PageViewport {
     enum Movement: Equatable { case requested, opposite, stationary, changed, unknown }
     enum Feedback: Equatable {
         case moved(down: Bool), stationary(down: Bool), changed, unavailable, refused, uncertain
+        /// The wheel went out and the Mac was too slow, or the user too quick, to watch it arrive.
+        case unseen(down: Bool)
 
-        var succeeded: Bool { if case .moved = self { true } else { false } }
+        var succeeded: Bool { switch self { case .moved, .unseen: true; default: false } }
         func message(pt: Bool) -> String {
             switch self {
             case .moved(let down):
                 return pt ? "Rolei a página para \(down ? "baixo" : "cima")." : "Scrolled the page \(down ? "down" : "up")."
+            case .unseen(let down): return ViewScroll.unseen(down: down).message(pt: pt)
             case .stationary(let down):
                 return pt ? "A página não se moveu. Talvez já esteja no \(down ? "fim" : "início")." : "The page didn't move. It may already be at the \(down ? "bottom" : "top")."
             case .changed: return pt ? "A janela ou a página mudou. Parei." : "The window or page changed. I stopped."
@@ -183,11 +186,14 @@ struct TextPositions {
 /// What came of a scroll outside of a browser.
 enum ViewScroll: Equatable {
     case moved(down: Bool), stationary(down: Bool), uncertain
+    /// As in `PageViewport.Feedback`.
+    case unseen(down: Bool)
 
-    var succeeded: Bool { if case .moved = self { true } else { false } }
+    var succeeded: Bool { switch self { case .moved, .unseen: true; default: false } }
     func message(pt: Bool) -> String {
         switch self {
         case .moved(let down): pt ? "Rolei para \(down ? "baixo" : "cima")." : "Scrolled \(down ? "down" : "up")."
+        case .unseen(let down): pt ? "Mandei rolar para \(down ? "baixo" : "cima"), sem esperar para conferir." : "Sent the scroll \(down ? "down" : "up") without waiting to check."
         case .stationary(let down): pt ? "Nada se moveu. Talvez já esteja no \(down ? "fim" : "início")." : "Nothing moved. It may already be at the \(down ? "bottom" : "top")."
         case .uncertain: pt ? "Não consegui confirmar se a janela rolou." : "I couldn't verify that the window scrolled."
         }

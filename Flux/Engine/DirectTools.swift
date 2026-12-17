@@ -37,11 +37,12 @@ extension Toolbox {
               params: [.init(name: "name", type: "string", description: "Exact name given by shortcuts")]),
     ]
     /// Everything Codex and Claude get.
-    static let all = specs + direct + (CodeThreads.isAvailable ? coding : [])
-    nonisolated static let directReads: Set<String> = ["calendar_events", "reminders", "notes_find", "read_page", "shortcuts", "code_threads", "code_read"]
+    static var all: [ToolSpec] { always + (AppleData.isOn ? apple : []) }
+    private static let always = specs + direct + (CodeThreads.isAvailable ? coding : [])
+    nonisolated static let directReads: Set<String> = ["calendar_events", "reminders", "notes_find", "read_page", "shortcuts", "code_threads", "code_read", "apple_find", "apple_read"]
 
     func runDirect(_ name: String, _ args: [String: JSONValue]) async -> ToolOutcome? {
-        guard (Self.direct + Self.coding).contains(where: { $0.name == name }) else { return nil }
+        guard (Self.direct + Self.coding + (AppleData.isOn ? Self.apple : [])).contains(where: { $0.name == name }) else { return nil }
         func text(_ key: String) -> String { (args[key]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         #if DEBUG
         // A test never reaches the real calendar, notes or Shortcuts of whoever runs it.
@@ -100,6 +101,8 @@ extension Toolbox {
             case "shortcuts":
                 let names = await SystemControl.shortcuts()
                 return .init(text: names.isEmpty ? "There is no shortcut on this Mac." : "The user's shortcuts:\n" + names.joined(separator: "\n"))
+            case "apple_find": return try await runApple(name, tool: text("about"), arguments: "", ready: ready)
+            case "apple_read", "apple_change": return try await runApple(name, tool: text("tool"), arguments: text("arguments"), ready: ready)
             case "code_start", "code_threads", "code_read", "code_send":
                 return .init(text: try await runCoding(name, text, ready: ready))
             default: return .init(text: try await runShortcut(text("name"), ready: ready))
@@ -141,7 +144,7 @@ extension Toolbox {
         "calendar_events": "checking the calendar", "calendar_add": "adding to the calendar", "reminders": "checking reminders",
         "reminder_add": "creating a reminder", "reminder_done": "ticking off a reminder", "notes_find": "looking in Notes",
         "note_add": "writing a note", "mail_draft": "preparing an e-mail", "read_page": "reading a page",
-        "code_threads": "checking the coding threads", "code_read": "reading a coding thread",
+        "code_threads": "checking the coding threads", "code_read": "reading a coding thread", "apple_read": "looking in the Apple apps",
     ]
 
     /// Through the mail app the user chose, which needs no permission and shows the draft.

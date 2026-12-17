@@ -204,6 +204,7 @@ final class Conductor {
             announce(done) { CodeThreads.news(thread, state, words, pt: $0) }
         }
         CodeThreads.shared.follow()
+        Task { await AppleData.shared.greet() }
         onDemand.onProgress = { [weak self] text in self?.log(.action, text) }
         listener.hearsTwice = { [weak self] in self?.settings.hearsTwice ?? false }
         bridge.onCall = { [weak self] name, args in self?.logCall(name, args) }
@@ -646,6 +647,7 @@ final class Conductor {
                     if turnID == id {
                         turnActive = false
                         liveReply = ""
+                        if !Task.isCancelled { tellIfOverloaded(since: startedAt, pt: language == .pt) }
                     }
                     // Added too late for the brain to hear: it becomes the next request, and is never dropped.
                     if !Task.isCancelled {
@@ -657,6 +659,14 @@ final class Conductor {
                 await withTaskCancellationHandler { await previous?.value } onCancel: { previous?.cancel() }
                 await earlyWork?.value
                 guard !Task.isCancelled else { return }
+                // Said again because nothing seemed to happen. By now the last one says it all.
+                if turnID != id, Date().timeIntervalSince(startedAt) > 6, NavigationShortcut.isScroll(text) {
+                    log(.user, rawText, quietly: true)
+                    log(.system, language == .pt ? "Pulei este: esperou demais, e há outro pedido depois." : "Skipped: it waited too long and another request came after.")
+                    return
+                }
+                answeredAt = nil
+                toolbox.nextIsWaiting = { [weak self] in self?.turnID != id }
                 guard settings.primaryProvider == selected, settings.primaryName == selectedName else {
                     activity = restingActivity
                     return
@@ -726,6 +736,11 @@ final class Conductor {
                             let response = try await systemTurn.resume(job, pt: pt)
                             mind.endTurn(reply: response, completed: true, nothingNew: true)
                             if !Task.isCancelled { heard(response) }
+                        } catch let problem as TurnProblem where problem.foundNothing && structured && !Task.isCancelled {
+                            // The words did not fit by the letter. Nothing was changed, and a brain can read the text.
+                            mind.dropTurn()
+                            await decideTurn(text)
+                            return
                         } catch {
                             let reason = (error as? TurnProblem)?.text ?? (pt ? "Parei. Confira a conversa." : "I stopped. Check the conversation.")
                             mind.endTurn(reply: reason, completed: false)
@@ -765,14 +780,32 @@ final class Conductor {
                 } else if structured {
                     // Switching providers while a request waits must not redirect its contents.
                     guard settings.primaryProvider == selected, settings.primaryName == selectedName else { activity = restingActivity; return }
-                    toolbox.modelDecides = true
-                    defer { toolbox.modelDecides = false }
-                    await runOnDemandTurn(text, provider: settings.onDemand, decide: true)
+                    await decideTurn(text)
                 } else {
                     await runTurn(text, started: begun?.commands ?? [])
                 }
             }
         }
+    }
+
+    private func decideTurn(_ text: String) async {
+        toolbox.modelDecides = true
+        defer { toolbox.modelDecides = false }
+        await systemTurn.noticeDraft(for: text, shared: settings.shareContext)
+        await runOnDemandTurn(text, provider: settings.onDemand, decide: true)
+    }
+
+    @ObservationIgnored private var toldOverloaded = Date.distantPast
+    @ObservationIgnored private var answeredAt: Date?
+
+    /// A slow answer looks like a broken Flux when it is the Mac that has no time for it. Said once in ten minutes.
+    private func tellIfOverloaded(since start: Date, pt: Bool) {
+        // Until the answer showed, not until it was read aloud. A remark that got none was not slow.
+        guard let answeredAt, answeredAt.timeIntervalSince(start) > 8, Date().timeIntervalSince(toldOverloaded) > 600 else { return }
+        var load = [0.0]
+        guard getloadavg(&load, 1) == 1, load[0] > Double(ProcessInfo.processInfo.activeProcessorCount) * 2.5 else { return }
+        toldOverloaded = Date()
+        heard(pt ? "Demorei porque o Mac está sobrecarregado com outros programas." : "That took long because other programs are overloading the Mac.")
     }
 
     var takesAdditions: Bool { toolbox.takesAdditions }
@@ -1035,9 +1068,21 @@ final class Conductor {
     /// short follow-up to the very same window, even if the app has more than one.
     private func navigateImmediately(_ text: String) async -> Bool {
         guard settings.instantNavigation, let target = toolbox.target else { navigation.reset(); return false }
-        guard target.isWhatsApp || SafetyGate.isBrowser(target.appName) else { navigation.reset(); return false }
         if navigation.needsWindow(text, app: target) { await toolbox.waitForWindow(0.15) }
-        guard !Task.isCancelled, let decision = navigation.resolve(text, app: toolbox.target) else { return false }
+        var plain = navigation.resolve(text, app: toolbox.target)
+        if plain == nil, settings.structuredDecisions {
+            // In a conversation "clica em…" may be about a message, and the checks for that come later.
+            let isChat = target.isWhatsApp || ChatContext.assistantBundle(target.bundleID) || SystemTurn.isChatApp(target.appName)
+            plain = await NavigationShortcut.plain(text, apps: { AppIndex.shared.bundleID(for: $0) }) {
+                // WhatsApp and the like also live in a browser tab.
+                guard !isChat, let screen = await self.toolbox.read(maxAge: 2), screen.chatName == nil, !SafetyGate.writesToPeople(screen.title) else { return nil }
+                return screen
+            }
+        }
+        guard !Task.isCancelled, let decision = plain else { return false }
+        let decided = toolbox.modelDecides
+        toolbox.modelDecides = true
+        defer { toolbox.modelDecides = decided }
         activity = .thinking
         mind.beginTurn(text, activeApp: toolbox.target?.appName)
         do {
@@ -2048,6 +2093,7 @@ final class Conductor {
         Trace.mark("sentence: \(sentence)")
         let clean = Speechify.clean(sentence)
         guard !clean.isEmpty else { return }
+        if answeredAt == nil { answeredAt = Date() }
         if let last = transcript.last, last.kind == .flux, Date().timeIntervalSince(last.time) < 120, turnOwnsLastEntry {
             transcript[transcript.count - 1].text += " " + clean
             feedback = transcript.last

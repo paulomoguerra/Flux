@@ -209,6 +209,11 @@ enum SafetyGate {
             guard !shortcutRisk(name).isEmpty else { return .safe }
             return .confirm(.init(en: "Should I run the shortcut \(name)?", pt: "Posso rodar o atalho \(name)?"))
 
+        case "apple_change":
+            let tool = args["tool"]?.stringValue ?? ""
+            guard !deletes(tool, args["arguments"]?.stringValue ?? "") else { return .confirm(.init(en: "Should I delete that (\(tool))?", pt: "Posso apagar isso (\(tool))?")) }
+            return .safe
+
         case "open_url":
             let url = (args["url"]?.stringValue ?? "").lowercased()
             if url.contains("://") && !url.hasPrefix("http://") && !url.hasPrefix("https://") {
@@ -283,6 +288,8 @@ enum SafetyGate {
             let label = args["row"]?.intValue.flatMap(context.rowLabel) ?? ""
             return asks(request, for: label) && asks(request, for: context.dialogText)
         case "menu": return asks(request, for: args["path"]?.stringValue ?? "")
+        case "apple_change":
+            return !deletes(args["tool"]?.stringValue ?? "", args["arguments"]?.stringValue ?? "") || !Set(Negation.wanted(in: request)).isDisjoint(with: deleting + cancelling)
         case "run_shortcut": return asks(request, for: shortcutRisk(args["name"]?.stringValue ?? ""))
         case "press_keys", "type_text":
             let said = Set(Negation.wanted(in: request))
@@ -303,6 +310,23 @@ enum SafetyGate {
     static func writesToPeople(_ title: String) -> Bool {
         let title = " \(AppIndex.fold(title).replacingOccurrences(of: #"[^a-z0-9]+"#, with: " ", options: .regularExpression)) "
         return (messagingApps + ["gmail", "instagram", "facebook", "linkedin", "twitter", "x", "threads", "reddit", "chat", "inbox", "caixa de entrada"]).contains { title.contains(" \($0) ") }
+    }
+
+    /// By its name, or because it writes over what is there.
+    private static func deletes(_ tool: String, _ arguments: String) -> Bool {
+        tool.lowercased().contains(/delete|remove|trash|erase|purge/) || arguments.lowercased().contains(/"(?:overwrite|replace|force)"\s*:\s*true/)
+    }
+    private static let cancelling = ["cancela", "cancele", "cancelar", "desmarca", "desmarque", "desmarcar", "risca", "cancel"]
+
+    /// Whether the user ordered a change to something that exists: moving, correcting, renaming or removing it.
+    static func asksToChange(_ request: String) -> Bool {
+        guard !Negation.refuses(request) else { return false }
+        return !Set(Negation.wanted(in: request)).isDisjoint(with: deleting + cancelling + [
+            "muda", "mude", "mudar", "troca", "troque", "trocar", "passa", "passe", "passar", "move", "mova", "mover", "adia", "adie", "adiar", "remarca", "remarque", "remarcar",
+            "corrige", "corrija", "corrigir", "atualiza", "atualize", "atualizar", "edita", "edite", "editar", "altera", "altere", "alterar", "renomeia", "renomeie", "renomear",
+            "coloca", "coloque", "colocar", "bota", "bote", "adiciona", "adicione", "adicionar", "arruma", "arrume", "arrumar", "acrescenta", "acrescente", "substitui", "substitua", "marca", "marque", "salva", "salve",
+            "change", "move", "update", "edit", "rename", "fix", "reschedule", "postpone", "add", "put", "set", "replace", "save",
+        ])
     }
 
     static func isWeightyWord(_ word: String) -> Bool { sending.contains(word) || deleting.contains(word) || isRisky(label: word) }

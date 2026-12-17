@@ -12,6 +12,8 @@ final class CodexSession {
     @ObservationIgnored private var writer: FileHandle?
     @ObservationIgnored private(set) var model: CodexModel = .terra
     @ObservationIgnored private var workspace: URL?
+    /// The tools are given when a thread is prepared, so turning these on or off needs a new one.
+    @ObservationIgnored private var hasApple = false
     @ObservationIgnored private var buffer = Data()
     @ObservationIgnored private var pending: [Int: CheckedContinuation<[String: Any], Error>] = [:]
     @ObservationIgnored private var serial = 0
@@ -56,9 +58,10 @@ final class CodexSession {
 
     func configure(enabled: Bool, workspace new: URL, model: CodexModel) {
         guard enabled else { shutdown(); return }
-        if workspace == new, self.model == model, process?.isRunning == true { return }
+        if workspace == new, self.model == model, hasApple == AppleData.isOn, process?.isRunning == true { return }
         shutdown()
         self.model = model
+        hasApple = AppleData.isOn
         workspace = new
         state = .connecting
         guard let binary = Paths.resolve("codex") else { state = .failed("Codex não instalado"); return }

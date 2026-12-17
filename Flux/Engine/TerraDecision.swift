@@ -5,7 +5,7 @@ import Foundation
 struct TerraDecision: Codable, Equatable {
     enum Action: String, CaseIterable, Codable {
         case reply, clarify, listen, recall_task, open_app, scroll, set_volume, press_keys, enter_video, exit_video
-        case open_chat, draft_message, send_message, send_draft, memory, mac_control, click, point
+        case open_chat, draft_message, send_message, send_draft, edit_draft, memory, mac_control, click, point
     }
 
     let action: Action
@@ -54,6 +54,10 @@ struct TerraDecision: Codable, Equatable {
         return Self(action: decision.action, value: value, target: target)
     }
 
+    private static let apple = """
+        For contacts, message history, received mail, photos, music, weather, maps, the user's place, calls, voicemail, voice memos, shared files and the home, use apple_find and then apple_read or apple_change, before opening any window. To play, pause or skip, use mac_control media. calendar_add, calendar_events, the reminder tools and note_add stay the first choice for what they do; to change or cancel an event, or to edit a reminder, use apple_find about events or reminders. Read only what the question needs, and tell the answer, not the list. Never read messages or mail to look for something else to do.
+        """
+
     private static let coding = """
         Coding work for another agent ("lança uma thread no Codex pra…", "manda o Claude Code corrigir…", "abre duas threads, uma pra… e outra pra…") is code_start, once for each thread. It runs in T3 Code apart from you: start it, say so in one sentence and do not wait. "Cloud code" is Claude Code and "pai" is Pi. A project can be named in passing ("arruma o relógio de parede"): when you are not sure which it is, look at the list in code_threads before you ask. "Como estão as threads?" is code_threads, what one answered is code_read, and saying more to one of them is code_send. The decision send_message is only for the conversation open on the screen. Never do the coding yourself.
         """
@@ -76,6 +80,7 @@ struct TerraDecision: Codable, Equatable {
         For scrolling in an open chat, use scroll, not press_keys, find, click or open_chat. target=edge means the very first or latest message, normal means one step. Flux checks the recipient and movement locally. Never report scrolling when a tool could not verify it.
         enter_video or exit_video: change the actual video player's full screen. Mixed Portuguese and English are common. "tiro do full screen" can be a misheard exit request. Do not press the Mac window toggle for videos.
         open_chat, draft_message, send_message, send_draft: target=recipient exactly as named or empty for current conversation. value=only the message text for draft_message/send_message. Use send_draft for clicking Send on an existing draft. “Envia” alone means send_draft with empty target, even without history. Flux will verify the existing text and chat. Writing is NOT sending. For a reply in the open group, never search for a private chat. Use these decisions rather than raw chat clicks. "Nesse grupo responda, não quero ir mas vou" is send_message with target empty and value "Não quero ir mas vou". "Responde ao João dizendo que..." targets João. "Escreve uma mensagem de resposta" is draft_message. Preserve exact wording including negations. Do not ask what app to use for the open conversation. For open_chat, value may contain the explicitly requested app.
+        edit_draft: value=the whole corrected text of what is written in the field, when the request comes with "Written in the field now". Any remark that it is wrong is an order to put it right: "não é com Z, é com S", "apaga essa palavra e escreve a certa", "a palavra tá errada aí", "tira o final", "deixa mais curto". Change only what they mean and keep every other word, sign and capital as it is. Letters spelled out give the spelling and not capitals: "L-I-Z" for a name is "Liz". When they do not say which word, take the one that the conversation or the sense shows to be misheard; ask only if nothing stands out. It stays written and is never sent. Never answer a correction with draft_message, find or type_text.
         click: value=exact label of ONE named button, tab or link to press. "Clica em Arquivo" means click with value "Arquivo". Use it only when they said the name itself; when they described it, or one name may be there several times ("baixar na planilha"), use find first and press the row. point is ONLY for highlighting a location without clicking. For an ordinal or description use find first and press the real chosen row.
         recall_task: questions about what the user previously requested or why Flux failed to do something. Flux has local task history even when no earlier conversation is attached. Never say that history is missing, use recall_task with empty value and target instead.
         memory: explicit request to remember or forget. mac_control: value=brightness/dark_mode/wifi/bluetooth/media/lock/sleep/display_off/screenshot/empty_trash/eject_all/hide_others; target=level, on/off or media command. point: value=the control's exact label to highlight; never click when asked where something is.
@@ -85,7 +90,7 @@ struct TerraDecision: Codable, Equatable {
         mail_draft writes a whole e-mail and leaves it open for them to send; without an address leave "to" empty. Messages in a chat use the chat decisions above.
         read_page answers a question about a site, a feed or the news without opening anything. When they want to see the page, use open_url.
         Shortcuts are things the user set up, often lights, scenes and routines. When an order fits none of the above, or sounds like one, call shortcuts and use run_shortcut only if a name plainly does what was asked. Otherwise say so.
-        \(CodeThreads.isAvailable ? coding + "\n        " : "")For other tasks or multiple steps, use the Flux tools yourself. Find a control before pressing. Read again after changes. Check the result before claiming success, never repeat an uncertain send. After acting through tools, finish with reply (value=one short sentence). Never request a second terminal action after a tool already acted. No shell commands or scripts to control the computer. No unrelated extra actions.
+        \(AppleData.isOn ? apple + "\n        " : "")\(CodeThreads.isAvailable ? coding + "\n        " : "")For other tasks or multiple steps, use the Flux tools yourself. Find a control before pressing. Read again after changes. Check the result before claiming success, never repeat an uncertain send. After acting through tools, finish with reply (value=one short sentence). Never request a second terminal action after a tool already acted. No shell commands or scripts to control the computer. No unrelated extra actions.
         """
     }
 }

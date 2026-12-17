@@ -138,7 +138,7 @@ enum Headless {
             if let brain { settings.onDemand = brain }
             if let folder = ProcessInfo.processInfo.environment["FLUX_TEST_WORKSPACE"], Toolbox.onlyApp != nil {
                 settings.workspacePath = folder
-                settings.shareContext = false
+                settings.shareContext = arguments.contains("--share")
                 settings.fastDecisions = arguments.contains("--fast-decisions")
                 settings.rememberThings = false
                 settings.trackActivity = false

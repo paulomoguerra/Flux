@@ -527,6 +527,7 @@ private struct PrivacyPane: View {
             } header: { Text(pt ? "Modelos na nuvem" : "Cloud models") } footer: {
                 Hint(pt ? "O provedor recebe o pedido, o tipo de janela ativa e os resultados das ferramentas usadas, inclusive conteúdo da tela, do calendário, dos lembretes e das notas quando você pede algo sobre eles. Esta opção acrescenta seu nome, memórias relevantes, atividade, três tarefas e até oito falas recentes." : "The provider receives the request, active workspace type and tool results, including screen, calendar, reminder and note content when you ask about it. Turning this on adds your name, relevant memories, app activity, three tasks and up to eight recent messages.")
             }
+            AppleDataSection(settings: settings, pt: pt)
             Section {
                 FolderRow(path: $settings.workspacePath, pt: pt)
                 Toggle(pt ? "Permitir comandos de terminal no Claude Code" : "Allow shell commands in Claude Code", isOn: $settings.allowDelegateShell)
@@ -537,6 +538,34 @@ private struct PrivacyPane: View {
                 Label(pt ? "Escuta contínua" : "Always on", systemImage: "mic.fill").fontWeight(.medium)
                 Hint(pt ? "Não é preciso dizer “Flux”. Uma pessoa por perto ou um vídeo também pode dar comandos, inclusive enviar e apagar. Silencie o microfone pela pílula quando precisar." : "No wake word is required. Nearby voices or a video can give commands, including sending or deleting. Use the microphone button on the pill to mute.")
             }
+        }
+    }
+}
+
+private struct AppleDataSection: View {
+    @Bindable var settings: AppSettings
+    let pt: Bool
+    @State private var pasted: Bool?
+
+    var body: some View {
+        Section {
+            Toggle(pt ? "Usar contatos, mensagens, fotos e outros pelo iMCP" : "Use contacts, messages, photos and more through iMCP", isOn: $settings.appleData)
+            if settings.appleData {
+                if AppleData.isInstalled {
+                    HStack {
+                        Button(pt ? "Abrir o iMCP" : "Open iMCP") { NSWorkspace.shared.open(URL(fileURLWithPath: AppleData.app)) }
+                        Button(pt ? "Colar o código do iMCP" : "Paste the iMCP code") {
+                            pasted = AppleKey.save(NSPasteboard.general.string(forType: .string) ?? "")
+                            if pasted == true { AppleData.shared.reconnect() }
+                        }
+                    }
+                    if let pasted { Hint(pasted ? (pt ? "Código guardado nas Chaves deste Mac." : "Code saved in this Mac's Keychain.") : (pt ? "O que foi copiado não é um código do iMCP." : "What was copied is not an iMCP code.")) }
+                } else {
+                    Button(pt ? "Baixar o iMCP" : "Get iMCP") { NSWorkspace.shared.open(URL(string: "https://iMCP.app/download")!) }
+                }
+            }
+        } header: { Text(pt ? "Apps da Apple" : "Apple apps") } footer: {
+            Hint(pt ? "Opcional. O iMCP é um app gratuito e de código aberto, e só entrega os serviços que você ligar nele. O que o Flux ler ali vai para o Codex ou o Claude responder." : "Optional. iMCP is a free, open source app that only gives out the services you turn on there. What Flux reads goes to Codex or Claude to answer.")
         }
     }
 }

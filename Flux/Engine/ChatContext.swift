@@ -167,6 +167,11 @@ struct ChatContext {
         }
     }
 
+    /// Whether what was said could be about a text that is already written.
+    static func mayBeCorrection(_ text: String) -> Bool {
+        AppIndex.fold(text).contains(/\b(?:nao e|errad[ao]s?|certo|corret[ao]s?|corri(?:ge|ja|gir|gida?)|palavras?|letras?|troca|troque|trocar|muda|mude|mudar|apaga|apague|apagar|tira|tire|tirar|substitu\w+|no lugar|em vez|ao inves|escrev\w+|texto|mensagem|rascunho|frase|encurta|resum\w+|mais curt[ao]|com [a-z](?:\W+[a-z])+|wrong|fix|correct|word|instead|replace|change|spell\w*|shorter|draft)\b/)
+    }
+
     static func startsDictation(_ text: String) -> Bool {
         QuickCommand.normal(text).wholeMatch(of: /(?:(?:nesse chat|neste chat|nessa conversa|nesta conversa|nesse grupo|aqui) )?(?:escreve|escreva|digita|digite|write|type) (?:assim|o seguinte|isso aqui|this|the following)/) != nil
     }

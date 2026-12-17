@@ -191,7 +191,7 @@ import Testing
 
     @Test @MainActor func onlyCodexAndClaudeGetTheLongerList() {
         let names = Toolbox.all.map(\.name)
-        #expect(Set(names).count == names.count && Toolbox.directReads.isSubset(of: Set(names)))
+        #expect(Set(names).count == names.count && Toolbox.directReads.isSubset(of: Set(names + Toolbox.apple.map(\.name) + Toolbox.coding.map(\.name))))
         #expect(Toolbox.schemas(includeDelegate: false).count == Toolbox.specs.count)
         #expect(!Toolbox.harmless.contains("calendar_add") && !Toolbox.harmless.contains("run_shortcut") && Toolbox.harmless.contains("reminders"))
         #expect(Agent.claimsAction("Marquei dentista para quinta, às 15h."))

@@ -112,9 +112,15 @@ actor CuaConnection {
     private let names: SessionName
     /// One that only reads never moves the driver's cursor, so it has nothing to set up.
     private let showsCursor: Bool
-    init(names: SessionName, showsCursor: Bool = true) {
+    /// The environment of another MCP server, which is neither started nor set up as the driver is.
+    private let plain: (@Sendable () -> [String: String])?
+    /// How long the first answer may take.
+    private let patience: TimeInterval
+    init(names: SessionName, showsCursor: Bool = true, plain: (@Sendable () -> [String: String])? = nil, patience: TimeInterval = 5) {
         self.names = names
-        self.showsCursor = showsCursor
+        self.showsCursor = showsCursor && plain == nil
+        self.plain = plain
+        self.patience = patience
     }
 
     private var process: Process?
@@ -157,6 +163,29 @@ actor CuaConnection {
             object["flux_error"] = (object["message"] as? String) ?? String(text.prefix(300))
         }
         return object
+    }
+
+    /// Any request of the protocol, answered with its result. Nil when it was never sent.
+    /// `wait` is how long the server may take to let Flux in. It goes on opening after that, for the next request.
+    func ask(_ method: String, _ params: [String: Any], binary: String, timeout: TimeInterval, wait: TimeInterval) async -> sending [String: Any]? {
+        let end = ContinuousClock.now + .seconds(wait)
+        let opened = Task { await open(binary) }
+        while process?.isRunning != true || opening != nil {
+            guard ContinuousClock.now < end, !Task.isCancelled else { return nil }
+            try? await Task.sleep(for: .milliseconds(80))
+            if opening == nil, process?.isRunning != true, Date().timeIntervalSince(failedAt) < 10 { return nil }
+        }
+        guard await opened.value, !Task.isCancelled else { return nil }
+        guard let id = send(method, params) else {
+            close()
+            return nil
+        }
+        guard let reply = await answer(to: id, within: timeout) else {
+            close()
+            return ["flux_error": "no answer", "flux_lost": true]
+        }
+        if let error = reply.object["error"] as? [String: Any] { return ["flux_error": (error["message"] as? String) ?? "refused"] }
+        return reply.object["result"] as? [String: Any] ?? [:]
     }
 
     private func open(_ binary: String) async -> Bool {
@@ -202,12 +231,12 @@ actor CuaConnection {
 
     private func start(_ binary: String) async -> Bool {
         close()
-        if !checkedReports { checkedReports = await Self.stopReports(binary) }
+        if plain == nil, !checkedReports { checkedReports = await Self.stopReports(binary) }
         names.renew()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
-        process.arguments = ["mcp"]
-        process.environment = Paths.childEnvironment
+        process.arguments = plain == nil ? ["mcp"] : []
+        process.environment = Paths.childEnvironment.merging(plain?() ?? [:]) { $1 }
         let stdin = Pipe(), stdout = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout
@@ -230,7 +259,7 @@ actor CuaConnection {
         input = stdin.fileHandleForWriting
         guard let id = send("initialize", ["protocolVersion": "2025-03-26", "capabilities": [:] as [String: Any],
                                            "clientInfo": ["name": "flux", "version": "1"]]),
-              await answer(to: id, within: 5) != nil else { return false }
+              let hello = await answer(to: id, within: patience), hello.object["error"] == nil else { return false }
         guard write(["jsonrpc": "2.0", "method": "notifications/initialized"]) else { return false }
         guard showsCursor else { return true }
         // The driver's cursor shows where each click goes. Its usual glide takes 0.6 s or more; keep a short, visible move.

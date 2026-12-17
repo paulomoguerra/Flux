@@ -208,6 +208,13 @@ final class AppSettings {
             if !keepDiagnostics { Diagnostics.erase() }
         }
     }
+    /// Contacts, messages, photos and the rest, through iMCP.
+    var appleData: Bool {
+        didSet {
+            save("appleData", appleData)
+            AppleData.shared.reconnect()
+        }
+    }
     var shareTelemetry: Bool {
         didSet {
             save("shareTelemetry", shareTelemetry)
@@ -337,6 +344,7 @@ final class AppSettings {
         trackActivity = defaults.bool(forKey: "trackActivity")
         keepJournal = defaults.bool(forKey: "keepJournal")
         keepDiagnostics = defaults.bool(forKey: "keepDiagnostics")
+        appleData = defaults.bool(forKey: "appleData")
         shareTelemetry = defaults.bool(forKey: "shareTelemetry")
         #if DEBUG
         // A test copy must never write into the real memory or journal.

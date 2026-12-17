@@ -79,7 +79,7 @@ struct ActionLedger {
             case "open_app": self.init(kind: .opening, app: "", target: "app \(text("name"))", guarded: false)
             case "open_url": self.init(kind: .opening, app: "", target: "url \(text("url"))", guarded: false)
             case "quit_app": self.init(kind: .quitting, app: "", target: "quit \(text("name"))", guarded: false)
-            case "calendar_add", "reminder_add", "reminder_done", "note_add", "run_shortcut", "mail_draft", "code_start", "code_send":
+            case "calendar_add", "reminder_add", "reminder_done", "note_add", "run_shortcut", "mail_draft", "code_start", "code_send", "apple_change":
                 self.init(kind: .record, app: "", target: ([tool] + args.keys.sorted().map { "\($0)=\(text($0))" }).joined(separator: " "))
             case "set_volume": self.init(kind: .sound, app: "", target: "volume", guarded: false)
             default: return nil
@@ -192,7 +192,7 @@ struct ActionLedger {
         }
         if let page = outcome.pageScroll {
             return switch page {
-            case .moved: .done
+            case .moved, .unseen: .done
             case .stationary: .still
             case .unavailable: .refused
             case .refused: .failed
@@ -201,7 +201,7 @@ struct ActionLedger {
         }
         if let view = outcome.viewScroll {
             return switch view {
-            case .moved: .done
+            case .moved, .unseen: .done
             case .stationary: .still
             case .uncertain: .uncertain
             }

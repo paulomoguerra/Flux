@@ -115,6 +115,10 @@ for mode in ("edit-changed", "edit-switched"):
     assert " sent " not in events and "Corrigi" not in response, (mode, events, response)
     assert " mudou" in response, response
     print("PASS", mode, flush=True)
+    # The same, when only a brain can tell what the correction means.
+    response, events = run(mode, question, "a última palavra tá errada, arruma aí", "Envia.", label=mode + "-brain")
+    assert " sent " not in events and "Corrigi" not in response and " mudou" in response, (mode, events, response)
+    print("PASS", mode, "by a brain", flush=True)
 
 response, events = run("context", question, "Apaga o lá.", "Troca chegar por voltar.", "Envia.")
 assert " sent Ana Souza: Que horas posso voltar?" in events and events.count(" sent ") == 1, (events, response)
