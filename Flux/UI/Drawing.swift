@@ -16,6 +16,15 @@ final class Drawing {
     private var panel: NSPanel?
     private var fading: Task<Void, Never>?
     private(set) var marks: [Mark] = []
+    /// The control pressed for the order under way, from the top left, and when.
+    var touched: (frame: CGRect, at: Date)?
+
+    /// What an answer given now is about: the places being shown, or the control pressed a moment ago.
+    var subject: CGRect? {
+        // Room for the label under a ring, or over it at the bottom of the screen.
+        if let first = marks.first { return marks.dropFirst().reduce(first.frame) { $0.union($1.frame) }.insetBy(dx: -5, dy: -46) }
+        return touched.flatMap { Date().timeIntervalSince($0.at) < 10 ? $0.frame : nil }
+    }
 
     /// Shows these in order, joined by arrows when there are several. They leave by themselves.
     /// False when the place is on no screen, so nobody is told to look at nothing.
@@ -59,11 +68,11 @@ final class Drawing {
         marks = []
     }
 
-    private static func topLeft(of screen: NSScreen) -> CGPoint {
+    static func topLeft(of screen: NSScreen) -> CGPoint {
         CGPoint(x: screen.frame.minX, y: (NSScreen.screens.first?.frame.maxY ?? 0) - screen.frame.maxY)
     }
 
-    private static func screen(holding frame: CGRect) -> NSScreen? {
+    static func screen(holding frame: CGRect) -> NSScreen? {
         let middle = CGPoint(x: frame.midX, y: frame.midY)
         return NSScreen.screens.first { CGRect(origin: topLeft(of: $0), size: $0.frame.size).contains(middle) }
     }

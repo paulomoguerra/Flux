@@ -263,6 +263,12 @@ final class AppSettings {
     var usesSystemBrain: Bool { fastModel == SystemBrain.modelID || fastModel == Eyes.model }
     /// Something of ours sits in memory: Ollama's model, a downloaded recognizer or the voices. macOS looks after its own.
     var hasModelsToLoad: Bool { (!structuredDecisions && !usesSystemBrain) || !hearsLive || speakReplies }
+    /// macOS listens and another brain answers. Nil when macOS does both.
+    func modelsInUse(pt: Bool) -> String? {
+        guard cloudFirst else { return nil }
+        return pt ? "Ouve com o macOS e responde com o \(primaryName). Nada para carregar."
+                  : "Listens with macOS and answers with \(primaryName). Nothing to load."
+    }
     /// The recognizer built into macOS listens, word by word.
     var hearsLive: Bool { recognizer == .apple && !onlyMyVoice }
 
@@ -283,6 +289,12 @@ final class AppSettings {
         if defaults.object(forKey: "movedToSystemModels") == nil {
             for key in ["fastModel", "recognizer", "speakReplies", "firstBrain"] { defaults.removeObject(forKey: key) }
             defaults.set(true, forKey: "movedToSystemModels")
+        }
+        // 17/12/2026: replies left the pill and float near the pointer. Once, so a pill that was open to show them goes back
+        // to its strip; opening it again keeps the text there.
+        if defaults.object(forKey: "movedToFloatingText") == nil {
+            defaults.removeObject(forKey: "expandedPill")
+            defaults.set(true, forKey: "movedToFloatingText")
         }
         let saved = defaults.string(forKey: "fastModel")
         fastModel = saved == Eyes.model ? SystemBrain.modelID : saved ?? SystemBrain.modelID

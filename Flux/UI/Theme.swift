@@ -99,8 +99,9 @@ extension Conductor {
     var loadSummary: String {
         let pt = inPortuguese
         if !settings.hasModelsToLoad {
-            return SystemBrain.problem ?? (pt ? "Ouve e pensa com os modelos do macOS. Nada para carregar."
-                                              : "Listens and thinks with the models in macOS. Nothing to load.")
+            return settings.modelsInUse(pt: pt) ?? SystemBrain.problem
+                ?? (pt ? "Ouve e pensa com os modelos do macOS. Nada para carregar."
+                       : "Listens and thinks with the models in macOS. Nothing to load.")
         }
         let state = if isWarming { pt ? "Carregando…" : "Loading…" }
             else if status.fastModelLoaded { pt ? "Modelo rápido carregado" : "Fast model loaded" }

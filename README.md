@@ -2,7 +2,7 @@
 
 [Português do Brasil](README.pt-BR.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
-Flux is a voice assistant for Apple Silicon Macs. Hold a shortcut to speak in Portuguese or English, or type into the console. A small movable panel shows what Flux heard, the action in progress, and the reply.
+Flux is a voice assistant for Apple Silicon Macs. Hold a shortcut to speak in Portuguese or English, or type into the console. A small movable panel shows what Flux heard and what it is doing. The reply appears next to the pointer, goes along with it until it rests, and leaves once there was time to read it.
 
 <p align="center"><img src="docs/screens/conversation.png" width="850" alt="Flux Studio with a voice control panel and a short conversation in Portuguese"></p>
 

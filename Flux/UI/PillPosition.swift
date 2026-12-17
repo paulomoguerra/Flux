@@ -123,7 +123,10 @@ struct PillGrip: NSViewRepresentable {
 @MainActor
 final class SessionPillController: NSObject {
     static weak var console: NSWindow?
-    private var panel: PillPanel?
+    private static weak var pill: NSWindow?
+    /// Where the pill is, so a floating answer does not cover it.
+    static var frame: CGRect? { pill.flatMap { $0.isVisible ? $0.frame : nil } }
+    private var panel: PillPanel? { didSet { Self.pill = panel } }
     private var initialDisplay: UInt32?
     private var dragging = false
     private var deferredSize: CGSize?
@@ -154,8 +157,9 @@ final class SessionPillController: NSObject {
         shownNotice = notice
         let moved = session != showingSession || keeps != persistent
         // Read before `showingSession` changes: the pill of a session that just ended does not linger.
+        // An answer that floats leaves nothing to read here.
         let freshReply = panel != nil && !showingSession
-            && conductor.feedback.map { Date().timeIntervalSince($0.time) < 8 } == true
+            && conductor.feedback.map { Date().timeIntervalSince($0.time) < 8 && (conductor.settings.expandedPill || !FloatingReply.floats($0)) } == true
         persistent = keeps
         let visibility = PillVisibility.decide(
             session: session, busy: busy, persistent: keeps, showHUD: conductor.settings.showHUD,

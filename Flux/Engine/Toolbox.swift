@@ -86,6 +86,7 @@ final class Toolbox {
         snapshotID = nil
         rows = [:]
         fields = [:]
+        places = [:]
         scrollRow = nil
         screen = nil
         screenTarget = nil
@@ -104,6 +105,7 @@ final class Toolbox {
     /// A new order from the user, even in the same words. `continuing` is for a sentence whose first part already ran.
     func startTask(_ text: String, continuing: Bool = false) {
         request = text
+        Drawing.shared.touched = nil
         rowsAreFresh = false
         unreadable = []
         ledger.reset()
@@ -863,6 +865,7 @@ final class Toolbox {
         snapshotSession = CuaDriver.session
         rows = parsed.rows
         fields = Dictionary(parsed.controls.filter(\.isField).map { ($0.row, $0) }, uniquingKeysWith: { first, _ in first })
+        places = Self.places(reply)
         let title = (reply["window_title"] as? String) ?? ""
         windowTitle = title
         windowTexts = parsed.texts
@@ -907,6 +910,7 @@ final class Toolbox {
     private func press(_ aimed: Aim?, with tool: String = "click", done: String = "Pressed") async -> String {
         guard let aimed else { return "That row is not in the last find result. Call find first." }
         let token = aimed.token, info = aimed.info
+        let spot = places.first { "\(snapshotID ?? ""):\($0.key)" == token }?.value
         let name = info.label.isEmpty ? "a control with no name" : "\"\(info.label)\""
         onAction("press \(info.label.isEmpty ? "a control" : info.label)")
         let singleAttempt = T3Composer.isT3(target?.bundleID) && T3Composer.Action(info.label) != nil
@@ -938,6 +942,7 @@ final class Toolbox {
             }
         }
         if let failure = reply.failureText { return "Could not press it: \(failure.prefix(200))." }
+        touched(spot)
         return "\(done) \(name)."
     }
 
@@ -1248,6 +1253,22 @@ final class Toolbox {
     private var scrollHeight: CGFloat?
     /// What the fields of the last reading hold, whoever asked for it.
     private var fields: [Int: Screen.Control] = [:]
+    /// Where each row is, in screen points from the top left.
+    private var places: [Int: CGRect] = [:]
+
+    private static func places(_ reply: [String: Any]) -> [Int: CGRect] {
+        (reply["elements"] as? [[String: Any]] ?? []).reduce(into: [:]) { found, element in
+            guard let row = (element["element_index"] as? NSNumber)?.intValue,
+                  let frame = rect(element["frame"]), frame.width > 1, frame.height > 1 else { return }
+            found[row] = frame
+        }
+    }
+
+    /// The answer is written next to what was just pressed, when that can be seen: Flux also works in windows behind others.
+    private func touched(_ frame: CGRect?) {
+        guard let frame, let pid = target?.pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid) else { return }
+        Drawing.shared.touched = (frame, Date())
+    }
     /// Whether the step under way comes from Flux's own flows.
     @TaskLocal private static var isOrdered = false
     private var isOrdered: Bool { Self.isOrdered }
@@ -1290,6 +1311,7 @@ final class Toolbox {
         snapshotSession = CuaDriver.session
         rows = parsed.rows
         fields = Dictionary(parsed.controls.filter(\.isField).map { ($0.row, $0) }, uniquingKeysWith: { first, _ in first })
+        places = Self.places(reply)
         scrollRow = parsed.scrollRow
         scrollHeight = parsed.scrollRow.flatMap { row in
             (reply["elements"] as? [[String: Any]])?.first { ($0["element_index"] as? NSNumber)?.intValue == row }.flatMap { Self.rect($0["frame"])?.height }
@@ -1303,17 +1325,14 @@ final class Toolbox {
         windowTexts = parsed.texts
         var values: [Int: String] = [:]
         var selected: [Int] = []
-        var frames: [Int: CGRect] = [:]
         for element in reply["elements"] as? [[String: Any]] ?? [] {
             guard let index = (element["element_index"] as? NSNumber)?.intValue else { continue }
             if element["selected"] as? Bool == true { selected.append(index) }
             if element["role"] as? String == "AXCheckBox" { values[index] = element["value"] as? String }
-            guard let frame = Self.rect(element["frame"]), frame.width > 1, frame.height > 1 else { continue }
-            frames[index] = frame
         }
         let controls = parsed.controls.map { control in
             var placed = control
-            placed.frame = frames[control.row]
+            placed.frame = places[control.row]
             placed.isOn = values[control.row].map { $0 == "1" }
             return placed
         }
@@ -1435,6 +1454,7 @@ final class Toolbox {
                                              "session": CuaDriver.session, "post_action_wait": "none"])
         screenAt = .distantPast
         if let failure = reply.failureText { return .init(text: "Could not press it: \(failure.prefix(200)).") }
+        touched(CGRect(x: spot.x - 18, y: spot.y - 18, width: 36, height: 36))
         remember(.pressed("“\(name.prefix(40))”"))
         return .init(text: "Pressed \(name).")
     }

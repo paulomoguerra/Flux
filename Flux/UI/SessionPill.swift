@@ -78,7 +78,9 @@ struct SessionPill: View {
     private var working: Bool { conductor.phase.isBusy && conductor.phase != .listening }
     private var showField: Bool { session && conductor.typing }
 
-    private var freshReply: TranscriptEntry? { hiddenReply == conductor.feedback?.id ? nil : conductor.feedback }
+    private var freshReply: TranscriptEntry? { hiddenReply == conductor.feedback?.id || floating ? nil : conductor.feedback }
+    /// The compact pill says what Flux is doing; the answer is written near the pointer (FloatingText).
+    private var floating: Bool { !conductor.settings.expandedPill && conductor.feedback.map(FloatingReply.floats) ?? true }
     private var stage: PillStage { .of(phase: conductor.phase, session: session, hasReply: freshReply != nil) }
     private var expanded: Bool { openAtRest || (stage != .rest && conductor.settings.expandedPill) }
 
@@ -94,7 +96,7 @@ struct SessionPill: View {
 
     private var message: PillText {
         .display(phase: conductor.phase, hearing: conductor.hearing, request: conductor.spokenRequest,
-                 stream: conductor.liveReply, feedback: expanded ? conductor.feedback : freshReply,
+                 stream: expanded ? conductor.liveReply : "", feedback: expanded ? conductor.feedback : freshReply,
                  muted: conductor.micMuted, session: session, pt: pt)
     }
 

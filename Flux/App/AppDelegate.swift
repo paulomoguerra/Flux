@@ -5,6 +5,7 @@ import Observation
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let conductor = Conductor.shared
     private lazy var pill = SessionPillController(conductor: conductor)
+    private lazy var reply = FloatingTextController(conductor: conductor)
     private var registered: (shortcut: TalkShortcut, paused: Bool, escape: Bool, session: Bool)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -20,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeCodex()
         observe()
         pill.update()
+        reply.start()
         #if DEBUG
         replayLaunchCommands()
         #endif
@@ -29,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     self?.pill.update()
+                    self?.reply.update()
                     if name == NSApplication.didBecomeActiveNotification { InputWatch.shared.refresh() }
                 }
             }
@@ -153,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             watch.onTalkUp = { [weak self] in self?.conductor.talkReleased() }
         }
         watch.onTalkCancel = { [weak self] in self?.conductor.talkCancelled() }
-        watch.onEscapeTwice = { [weak self] in self?.conductor.stopEverything() }
+        watch.onEscapeTwice = { [weak self] in self?.stop() }
         watch.onHandsOn = { [weak self] in self?.conductor.userTookOver() }
         watch.watchHands = conductor.conversing
         if !wanted.paused, conductor.conversing, wanted.shortcut != .keys(keyCode: HotkeyChoice.type.keyCode, modifiers: HotkeyChoice.type.modifiers) {
@@ -165,6 +168,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !wanted.paused, !wanted.shortcut.replacesStop else { return }
         Hotkeys.shared.register(
             id: 2, keyCode: HotkeyChoice.stop.keyCode, modifiers: HotkeyChoice.stop.modifiers,
-            down: { [weak self] in self?.conductor.stopEverything() })
+            down: { [weak self] in self?.stop() })
+    }
+
+    private func stop() {
+        reply.dismiss()
+        conductor.stopEverything()
     }
 }

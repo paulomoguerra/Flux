@@ -2,7 +2,7 @@
 
 [English](README.md) · [Contribuir](CONTRIBUTING.md) · [Licença MIT](LICENSE)
 
-O Flux permite controlar o Mac por voz ou texto, em português e inglês. A pílula mostra o que ele ouviu e a resposta. Arraste o símbolo para escolher onde ela fica. A seta abre a última conversa com o microfone desligado.
+O Flux permite controlar o Mac por voz ou texto, em português e inglês. A pílula mostra o que ele ouviu e está fazendo, e a resposta aparece perto do cursor. Ela acompanha o cursor até ele parar e some depois do tempo de leitura. Arraste o símbolo para escolher onde ela fica. A seta abre a última conversa com o microfone desligado.
 
 <p align="center"><img src="docs/screens/conversation.png" width="840" alt="Janela do Flux com a conversa e os controles de voz em português"></p>
 

@@ -503,7 +503,7 @@ private struct ControlsPane: View {
                 }.pickerStyle(.segmented)
                 TextField(pt ? "Como o Flux chama você" : "What Flux calls you", text: $settings.userName)
             } header: { Text(pt ? "Aparência" : "Appearance") } footer: {
-                Hint(pt ? "A pílula em repouso não liga o microfone. Arraste o símbolo ou o texto para movê-la." : "The idle pill leaves the microphone off. Drag the symbol or text to move it.")
+                Hint(pt ? "Na pílula compacta, a resposta aparece perto do cursor. Em Conversa, fica dentro da pílula. A pílula em repouso não liga o microfone. Arraste o símbolo ou o texto para movê-la." : "With the compact pill, answers appear near the pointer. With Conversation, they stay in the pill. The idle pill leaves the microphone off. Drag the symbol or text to move it.")
             }
         }
     }
