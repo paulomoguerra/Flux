@@ -49,7 +49,7 @@ final class OnDemandRunner {
     }
 
     /// Runs one job to its end. Stopping the calling task stops the brain's process too.
-    func run(task: String, lang: Lang, kind: JobKind = .handoff, provider: OnDemandBrain? = nil, decide: Bool = false, answersOnly: Bool = false) async -> JobResult {
+    func run(task: String, lang: Lang, kind: JobKind = .handoff, provider: OnDemandBrain? = nil, decide: Bool = false, carefully: Bool = false, answersOnly: Bool = false) async -> JobResult {
         guard !Task.isCancelled else { return .stopped }
         bridge.answersOnly = answersOnly
         defer { bridge.answersOnly = false }
@@ -66,7 +66,7 @@ final class OnDemandRunner {
                     var context = background + toolbox.additionRule
                     let instructions = TerraDecision.instructions(pt: lang == .pt)
                     // With what was added on the way, so looking again does not forget it.
-                    var looksItself = false, said = task
+                    var looksItself = carefully, said = task
                     while true {
                         var (decision, engine) = try await choose(said, brain: brain, lang: lang, instructions: instructions, context: context, workspace: workspace, answersOnly: answersOnly, quickly: !looksItself)
                         // Something said while it was deciding may change the one thing it decided to do, and nothing was done yet.
@@ -88,6 +88,9 @@ final class OnDemandRunner {
                             toolbox.brainReads = false
                             defer { toolbox.brainReads = true }
                             return .finished(try await onDecision(decision, task, lang))
+                        } catch let problem as TurnProblem where problem.inVain != nil && !looksItself && !Task.isCancelled {
+                            looksItself = true
+                            context += "\n" + Self.pressedInVain(problem.inVain ?? "")
                         } catch let problem as TurnProblem where problem.notOnScreen != nil && !looksItself && !Task.isCancelled {
                             // It named the control from what was said, without looking. Nothing was pressed, so it gets to look, once.
                             looksItself = true
@@ -140,6 +143,10 @@ final class OnDemandRunner {
         if declined { return .declined }
         // A terminated process returns like any other, so a stop is read from the task, not from the outcome.
         return Task.isCancelled ? .stopped : result
+    }
+
+    static func pressedInVain(_ name: String) -> String {
+        "“\(name)” was pressed for this request and nothing was seen to change in the window. Look now. Some controls, such as Save or Copy, do their work without showing it: then say it was pressed. If it plainly did nothing, click it once with mouse, look again, and tell how it ended. Do not press anything else."
     }
 
     /// One decision from the brain in use, and who made it.

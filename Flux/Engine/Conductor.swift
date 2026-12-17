@@ -788,11 +788,11 @@ final class Conductor {
         }
     }
 
-    private func decideTurn(_ text: String) async {
+    private func decideTurn(_ text: String, after happened: String = "") async {
         toolbox.modelDecides = true
         defer { toolbox.modelDecides = false }
         await systemTurn.noticeDraft(for: text, shared: settings.shareContext)
-        await runOnDemandTurn(text, provider: settings.onDemand, decide: true)
+        await runOnDemandTurn(text, already: happened, provider: settings.onDemand, decide: true)
     }
 
     @ObservationIgnored private var toldOverloaded = Date.distantPast
@@ -1069,6 +1069,24 @@ final class Conductor {
     private func navigateImmediately(_ text: String) async -> Bool {
         guard settings.instantNavigation, let target = toolbox.target else { navigation.reset(); return false }
         if navigation.needsWindow(text, app: target) { await toolbox.waitForWindow(0.15) }
+        if settings.structuredDecisions, NavigationShortcut.closesWindow(text) {
+            activity = .thinking
+            mind.beginTurn(text, activeApp: toolbox.target?.appName)
+            let result = await toolbox.execute("close_window", [:], ordered: true)
+            guard !Task.isCancelled else { return true }
+            guard !Toolbox.isFailure(result.text) else {
+                // Its X may be only drawn, or it asks something first. A brain can look.
+                mind.dropTurn()
+                await decideTurn(text, after: "close_window was tried for this request: \(result.text)")
+                return true
+            }
+            let reply = lang == .pt ? "Fechei a janela." : "Closed the window."
+            mind.endTurn(reply: reply, completed: true, nothingNew: true)
+            heard(reply)
+            lastExchange = Date()
+            activity = restingActivity
+            return true
+        }
         var plain = navigation.resolve(text, app: toolbox.target)
         if plain == nil, settings.structuredDecisions {
             // In a conversation "clica em…" may be about a message, and the checks for that come later.
@@ -1092,6 +1110,11 @@ final class Conductor {
             mind.endTurn(reply: result, completed: true, nothingNew: true)
             heard(result)
             lastExchange = Date()
+        } catch let problem as TurnProblem where problem.inVain != nil && settings.structuredDecisions && !Task.isCancelled {
+            navigation.reset()
+            mind.dropTurn()
+            await decideTurn(text, after: OnDemandRunner.pressedInVain(problem.inVain ?? ""))
+            return true
         } catch {
             navigation.reset()
             let reason = (error as? TurnProblem)?.text ?? (lang == .pt ? "Não consegui verificar a navegação." : "I couldn't verify the navigation.")
@@ -1955,7 +1978,7 @@ final class Conductor {
         onlyListened = false
         toolbox.takesAdditions = true
         defer { toolbox.takesAdditions = false }
-        let result = await onDemand.run(task: text, lang: lang, kind: .conversation(background: background(for: text, brain: brain) + alsoHeard(text) + (already.isEmpty ? "" : "\nAlready done, do not repeat: \(already)") + (learning ? "\nFlux did not know how to do this. Find the way and do it; the steps that work are kept for next time. If you do not manage, end your message with \(Mind.gaveUp)." : "")), provider: brain, decide: decide)
+        let result = await onDemand.run(task: text, lang: lang, kind: .conversation(background: background(for: text, brain: brain) + alsoHeard(text) + (already.isEmpty ? "" : "\nAlready done, do not repeat: \(already)") + (learning ? "\nFlux did not know how to do this. Find the way and do it; the steps that work are kept for next time. If you do not manage, end your message with \(Mind.gaveUp)." : "")), provider: brain, decide: decide, carefully: !already.isEmpty)
         if Task.isCancelled {
             mind.endTurn(reply: "", completed: false)
             return

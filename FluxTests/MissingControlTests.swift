@@ -25,7 +25,7 @@ import Testing
         #expect(await decide("Abre o Muse.")?.action == .open_app)
         #expect(await decide("Clica em pull requests.") == TerraDecision(action: .click, value: "pull requests", target: ""))
         #expect(await decide("Aumenta o volume")?.action == .set_volume)
-        for text in ["Clica em baixar", "Clica em filtros", "Abre o Figma", "Abre o Muse e toca uma música", "Não abre o Muse", "Você pode abrir o Muse?", "Feito, boa", "Mais baixo"] {
+        for text in ["Clica em baixar", "Clica em filtros", "Abre o Figma", "Abre o Muse e toca uma música", "Não abre o Muse", "Você pode abrir o Muse?", "Feito, boa", "Mais baixo", "Clica em pull requests com o mouse"] {
             let found = await decide(text)
             #expect(found == nil, "\(text)")
         }

@@ -138,6 +138,16 @@ enum SafetyGate {
             }
             return .safe
 
+        // Named by the brain from what it sees. "Enviar" drawn on a picture sends as much as any other.
+        case "mouse", "context_menu":
+            if args["action"]?.stringValue == "move" { return .safe }
+            // With a row, the name that counts is the one that is there.
+            let label = args["row"]?.intValue.flatMap { tool == "mouse" ? context.rowLabel($0) : nil } ?? args[tool == "mouse" ? "what" : "item"]?.stringValue ?? ""
+            if isRisky(label: label) || tool == "mouse" && !backsOut(label) && isRisky(label: context.dialogText) {
+                return .confirm(.init(en: "Should I click \"\(label)\" in \(app)?", pt: "Posso clicar em \"\(label)\" no \(app)?"))
+            }
+            return .safe
+
         case "menu":
             let path = args["path"]?.stringValue ?? ""
             if isRisky(label: path) {
@@ -288,6 +298,8 @@ enum SafetyGate {
             let label = args["row"]?.intValue.flatMap(context.rowLabel) ?? ""
             return asks(request, for: label) && asks(request, for: context.dialogText)
         case "menu": return asks(request, for: args["path"]?.stringValue ?? "")
+        case "mouse": return asks(request, for: args["row"]?.intValue.flatMap(context.rowLabel) ?? args["what"]?.stringValue ?? "") && asks(request, for: context.dialogText)
+        case "context_menu": return asks(request, for: args["item"]?.stringValue ?? "")
         case "apple_change":
             return !deletes(args["tool"]?.stringValue ?? "", args["arguments"]?.stringValue ?? "") || !Set(Negation.wanted(in: request)).isDisjoint(with: deleting + cancelling)
         case "run_shortcut": return asks(request, for: shortcutRisk(args["name"]?.stringValue ?? ""))
@@ -313,6 +325,11 @@ enum SafetyGate {
     }
 
     /// By its name, or because it writes over what is there.
+    static func asksToDrag(_ request: String) -> Bool {
+        !Set(Negation.wanted(in: request)).isDisjoint(with: ["arrasta", "arraste", "arrastar", "puxa", "puxe", "puxar", "move", "mova", "mover", "leva", "leve", "levar", "joga", "jogue", "jogar", "solta", "solte", "soltar",
+                                                                "desliza", "deslize", "deslizar", "seleciona", "selecione", "selecionar", "aumenta", "diminui", "redimensiona", "coloca", "coloque", "bota", "drag", "pull", "drop", "slide", "select", "resize"])
+    }
+
     private static func deletes(_ tool: String, _ arguments: String) -> Bool {
         tool.lowercased().contains(/delete|remove|trash|erase|purge/) || arguments.lowercased().contains(/"(?:overwrite|replace|force)"\s*:\s*true/)
     }

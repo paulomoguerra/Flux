@@ -37,7 +37,8 @@ final class NavigationShortcut {
     /// An app to open, a level for the volume or a control called by its very name. Nobody has to interpret "abre o Safari" or
     /// "clica em Salvar" when there is one Safari and one Salvar.
     static func plain(_ text: String, apps: (String) -> String?, screen: () async -> Screen?) async -> TerraDecision? {
-        guard order(in: text) != nil, Clauses.split(text).count == 1 else { return nil }
+        // "Com o mouse" asks for the pointer, which is a brain's.
+        guard order(in: text) != nil, Clauses.split(text).count == 1, !AppIndex.fold(text).contains("mouse") else { return nil }
         switch QuickCommand.parse(text, apps: apps) {
         case .openApp(let name, _): return TerraDecision(action: .open_app, value: name, target: "")
         case .volume(let level) where AppIndex.fold(text).contains(/\b(?:volume|som|sound)\b/): return TerraDecision(action: .set_volume, value: level, target: "")
@@ -47,6 +48,12 @@ final class NavigationShortcut {
             return TerraDecision(action: .click, value: label, target: "")
         default: return nil
         }
+    }
+
+    /// The window and not a tab, a file or the app. Shortcuts close other things in some apps, and its X never does.
+    static func closesWindow(_ text: String) -> Bool {
+        guard let said = order(in: text) else { return false }
+        return matches(#"^(?:agora )?(?:fecha|feche|fechar|close) (?:a |essa |esta |the |this )?(?:janela|tela|window)(?: (?:aqui|ai|atual|da frente))?$"#, said)
     }
 
     /// True when "mais um pouco" would continue a recent scroll and only the window is left to check.

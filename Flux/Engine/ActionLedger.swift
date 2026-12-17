@@ -72,6 +72,12 @@ struct ActionLedger {
                 let sends = combo.key == "return" || combo.modifiers.contains("ctrl") && ["m", "j"].contains(combo.key ?? "")
                 let keys = (combo.modifiers.sorted() + [combo.key ?? ""]).joined(separator: "+")
                 self.init(kind: weighty || sends ? .commit : .control, app: app, target: "keys \(keys)")
+            // Moving the pointer does nothing, so it neither succeeds nor makes up for a failure.
+            case "mouse" where text("action") == "move": return nil
+            case "mouse": self.init(kind: weighty ? .commit : .control, app: app, target: "mouse \(text("action")) \(named) \(ActionLedger.plain(text("what"))) \(text("x")),\(text("y"))")
+            case "context_menu": self.init(kind: weighty ? .commit : .control, app: app, target: "context \(text("row")) \(ActionLedger.plain(text("item")))")
+            case "close_window": self.init(kind: .control, app: app, target: "close window")
+            case "close_notification": self.init(kind: .control, app: "", target: "notification \(ActionLedger.plain(text("text")))", guarded: false)
             case "menu":
                 let path = (args["path"]?.stringValue ?? "").split(separator: ">").map { ActionLedger.plain(String($0)) }
                 self.init(kind: weighty ? .commit : .control, app: app, target: "menu \(path.joined(separator: ">"))")

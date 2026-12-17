@@ -336,8 +336,10 @@ final class Agent {
     }
 
     /// Says anywhere that something was done: “A thread está aberta. Quer mais alguma coisa?” is not a question about what is missing.
-    private nonisolated static func saysDone(_ text: String) -> Bool {
-        AppIndex.fold(text).contains(/\b(?:pronto|feito|lancei|iniciei|comecei|abri|criei|marquei|agendei|anotei|adicionei|risquei|(?:lancad|iniciad|abert|criad|marcad|agendad|anotad|adicionad)[oa]s?|na agenda|started|launched|created|added|opened|scheduled|done)\b/)
+    nonisolated static func saysDone(_ text: String) -> Bool {
+        // "Nada foi enviado" and "não cliquei" say the opposite.
+        let claims = AppIndex.fold(text).replacingOccurrences(of: #"\b(?:nao|nada|nem|nenhum\w*|sem|not|nothing|never)\b(?:\s+\w+){0,4}"#, with: "", options: .regularExpression)
+        return claims.contains(/\b(?:pronto|feito|cliquei|apertei|pressionei|enviei|mandei|fechei|apaguei|exclui|copiei|salvei|escrevi|digitei|arrastei|rolei|comprei|publiquei|removi|(?:enviad|mandad|fechad|apagad|excluid|copiad|salv|clicad|publicad|comprad|removid|escrit)[oa]s?|clicked|pressed|sent|closed|deleted|copied|saved|typed|dragged|removed|lancei|iniciei|comecei|abri|criei|marquei|agendei|anotei|adicionei|risquei|(?:lancad|iniciad|abert|criad|marcad|agendad|anotad|adicionad)[oa]s?|na agenda|started|launched|created|added|opened|scheduled|done)\b/)
     }
 
     /// Says that something was not done, or asks what is needed for it.

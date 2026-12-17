@@ -70,7 +70,7 @@ final class Toolbox {
         var automationID = ""
     }
 
-    private let cua = CuaDriver()
+    let cua = CuaDriver()
     private(set) var target: Target? {
         didSet {
             // A row number is meaningful only in the window that produced its token.
@@ -208,7 +208,9 @@ final class Toolbox {
     /// Whether a reply may be told. When a thing was turned down, saying so and why is better than “I could not verify”.
     func mayTell(_ reply: String) -> Bool {
         guard ledger.unconfirmed else { return true }
-        return ledger.onlyTurnedDown && (Agent.admitsFailure(reply) && !Agent.claimsAction(reply) || ledger.acted && (Agent.admitsFailure(reply) || reply.contains("?")))
+        return // Saying what did not work, and why, hides nothing. Only a claim has to wait for proof.
+        Agent.admitsFailure(reply) && !Agent.claimsAction(reply) && !Agent.saysDone(reply)
+            || ledger.onlyTurnedDown && (Agent.admitsFailure(reply) && !Agent.claimsAction(reply) || ledger.acted && (Agent.admitsFailure(reply) || reply.contains("?")))
     }
     var hasActed: Bool { ledger.acted }
 
@@ -221,7 +223,7 @@ final class Toolbox {
     @TaskLocal private static var delivery: DeliveryNote?
 
     /// Every call that changes something goes through here; reads do not, as a lost read leaves nothing in doubt.
-    private func act(_ tool: String, _ arguments: [String: Any]) async -> [String: Any] {
+    func act(_ tool: String, _ arguments: [String: Any]) async -> [String: Any] {
         let reply = await cua.call(tool, arguments)
         Self.delivery?.value.note(reply)
         return reply
@@ -237,7 +239,7 @@ final class Toolbox {
     /// Whether the window is still as it was when its rows were numbered. A brain that works by numbers would otherwise press whatever
     /// has taken that number since.
     private var rowsAreFresh = false
-    private var windowTitle = ""
+    private(set) var windowTitle = ""
     private var windowTexts: [String] = []
 
     /// One executed tool call, in the words a recipe is written in.
@@ -294,10 +296,12 @@ final class Toolbox {
               params: [.init(name: "text", type: "string", description: "One or two short sentences")]),
     ]
 
+    /// The last picture of the screen that a brain was shown.
+    var glance: Glance?
     /// A question is being answered by a local model.
     var onlyReads = false
     /// Tools that change nothing on the Mac.
-    nonisolated static let harmless: Set<String> = directReads.union(["find", "look", "say"])
+    nonisolated static let harmless: Set<String> = directReads.union(["find", "look", "say", "notifications"])
 
     static let delegateSpec = ToolSpec(
         name: "delegate",
@@ -448,6 +452,9 @@ final class Toolbox {
             }
         }
         let failed = Self.isFailure(result.text)
+        #if DEBUG
+        if Self.onlyApp != nil, Self.reach.contains(where: { $0.name == name }) || name == "look" { print("REACH \(name) → \(result.text.prefix(300))") }
+        #endif
         Trace.mark("\(name) → \(result.text.prefix(120))")
         if let step, ledger.turn == turn, !Task.isCancelled {
             onStep(Step(app: target?.appName, text: step.text, ok: !failed && !uncertain && !result.declined, acts: step.acts))
@@ -538,7 +545,7 @@ final class Toolbox {
     /// numbers of the rest are then old. The same control is found again by name when it is the only one, in the same window. Anything
     /// that sends, deletes or pays, and everything in a conversation, still needs a new listing.
     private func renumbered(_ name: String, _ args: [String: JSONValue]) async -> Renumbering {
-        guard !rowsAreFresh, ["press", "double_click", "right_click", "type_text"].contains(name), let row = args["row"]?.intValue,
+        guard !rowsAreFresh, ["press", "double_click", "right_click", "context_menu", "mouse", "type_text"].contains(name), let row = args["row"]?.intValue,
               let listed, let wanted = listed.rows[row] else { return .asGiven }
         // A field by its name, or a button the user named. Any other press has to be looked at again.
         let isNamed = !Screen.words(wanted.label).isDisjoint(with: Screen.words(([request] + additions).joined(separator: " ")))
@@ -603,13 +610,14 @@ final class Toolbox {
         #if DEBUG
         if name == "look" {
             // Only the practice window, never the real screen.
-            guard let picture = await picture() else { return .init(text: "Could not capture the screen: no image.") }
-            return .init(text: "A picture of the window in front is attached in the next message.", imageBase64: picture.data.base64EncodedString())
+            guard let picture = await picture(), let seen = Glance.practice(picture.data, at: picture.window) else { return .init(text: "Could not capture the screen: no image.") }
+            return shown(seen)
         }
         if ["open_app", "open_url", "quit_app", "set_volume", "delegate", "system"].contains(name),
            let outcome = held(name, args.sorted { $0.key > $1.key }.compactMap(\.value.stringValue).joined(separator: " ")) { return outcome }
         #endif
         if let outcome = await runDirect(name, args) { return outcome }
+        if let outcome = await runReach(name, args, aimed: args["row"]?.intValue.flatMap { rows[$0] }) { return outcome }
         switch name {
         case "open_app": return .init(text: await openApp(args["name"]?.stringValue ?? ""))
         case "find": return .init(text: await find(args["text"]?.stringValue ?? ""))
@@ -850,7 +858,7 @@ final class Toolbox {
         target?.windowID = window.id
     }
 
-    private func ensureWindow() async -> Target? {
+    func ensureWindow() async -> Target? {
         guard var current = target else { return nil }
         if current.windowID == nil {
             let window = await mainWindow(pid: current.pid, waitSeconds: 1)
@@ -1431,7 +1439,7 @@ final class Toolbox {
         return ("The menu did not run.", "")
     }
 
-    private static func rect(_ value: Any?) -> CGRect? {
+    static func rect(_ value: Any?) -> CGRect? {
         guard let box = value as? [String: Any], let x = (box["x"] as? NSNumber)?.doubleValue, let y = (box["y"] as? NSNumber)?.doubleValue,
               let w = ((box["w"] ?? box["width"]) as? NSNumber)?.doubleValue, let h = ((box["h"] ?? box["height"]) as? NSNumber)?.doubleValue else { return nil }
         return CGRect(x: x, y: y, width: w, height: h)
@@ -1752,16 +1760,21 @@ final class Toolbox {
 
     private func look() async -> ToolOutcome {
         onAction("look at the screen")
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("flux-look-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let reply = await cua.call("get_desktop_state", [
-            "max_image_dimension": 1280, "screenshot_out_file": file.path, "session": CuaDriver.session,
-        ])
-        guard let data = try? Data(contentsOf: file), !data.isEmpty else {
-            return .init(text: "Could not capture the screen: \(reply.failureText ?? "no image").")
-        }
-        return .init(text: "A screenshot of the whole screen is attached in the next message.", imageBase64: data.base64EncodedString())
+        guard let seen = await seeScreen() else { return .init(text: "Could not capture the screen.") }
+        return shown(seen)
     }
+
+    private func shown(_ seen: Glance) -> ToolOutcome {
+        glance = seen
+        return .init(text: "A screenshot of \(seen.window == nil ? "the whole screen" : "the window, which is on another screen,") is attached in the next message. It is \(Int(seen.size.width)) by \(Int(seen.size.height)) pixels, and mouse takes places on it.", imageBase64: seen.data.base64EncodedString())
+    }
+
+    /// What a window said may no longer hold.
+    func forgetWindow() { screenAt = .distantPast }
+    var reachRows: [Int: Row] { rows }
+    func pixelPlace(ofRow row: Int) async -> [String: Any]? { if let aimed = aim(atRow: row) { await place(of: aimed) } else { nil } }
+    func framed(_ row: Int) -> CGRect? { places[row] }
+    func reachToken(_ row: Int) -> (token: String, session: String)? { aim(atRow: row).map { ($0.token, $0.session) } }
 
     private func setVolume(_ level: String) async -> String {
         let wanted = level.lowercased().trimmingCharacters(in: .whitespaces)

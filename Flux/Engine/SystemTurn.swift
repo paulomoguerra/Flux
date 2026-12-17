@@ -763,7 +763,7 @@ final class SystemTurn {
             }
             let before = screen.state
             try check(await toolbox.pressNamed(item), pt)
-            guard await reacted(since: before) else { throw TurnProblem(text: nothingHappened(item.label, pt)) }
+            guard await reacted(since: before) else { throw TurnProblem(text: nothingHappened(item.label, pt), inVain: SafetyGate.isRisky(label: item.label) ? nil : item.label) }
             verifiedSkill = !Self.isChat(screen) && !item.isNamedInside && !SafetyGate.isRisky(label: item.label)
             return pt ? "Cliquei em \(item.label)." : "Clicked \(item.label)."
         case .point:
@@ -1756,6 +1756,8 @@ struct TurnProblem: LocalizedError {
     var foundNothing = false
     /// The name a model gave to a control that no single control has. Nothing was pressed, so it may look for itself.
     var notOnScreen: String?
+    /// A control that was pressed and nothing was seen to change. A model may look whether it worked, and try with the mouse.
+    var inVain: String?
     var errorDescription: String? { text }
 }
 

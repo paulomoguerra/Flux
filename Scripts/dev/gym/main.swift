@@ -69,6 +69,7 @@ struct Gym: View {
 /// Controls whose names are not the ones people say: repeated in every row, long, described by a picture. GYM=clicks opens this one.
 struct Clicks: View {
     @State private var last = "Nada ainda"
+    @State private var hovering = false
     private func hit(_ what: String) { last = "Feito: \(what)"; note("press \(what)") }
 
     var body: some View {
@@ -94,10 +95,22 @@ struct Clicks: View {
                 Button("Página 2") { hit("pagina 2") }
                 Button("Página 3") { hit("pagina 3") }
             }
+            HStack(spacing: 18) {
+                // Only a picture: nothing tells the Mac that there is an X here.
+                Image(systemName: "xmark.circle.fill").font(.system(size: 30)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(.rect)
+                    .onTapGesture { hit("x") }.accessibilityHidden(true)
+                Text("Foto da praia").padding(10).background(.blue.opacity(0.15)).contextMenu {
+                    Button("Copiar imagem") { hit("copiar imagem") }
+                    Button("Apagar imagem") { hit("apagar imagem") }
+                }
+                // Its button exists only while the pointer is over it.
+                HStack { Text("Promoção"); if hovering { Button("Dispensar") { hit("dispensar") } } }
+                    .frame(width: 200, height: 44).background(.yellow.opacity(0.2)).onHover { hovering = $0; note("hover \($0)") }
+            }
             Text(last)
             Spacer()
         }
-        .padding(18).frame(width: 620, height: 420).onAppear { note("ready") }
+        .padding(18).frame(width: 620, height: 470).onAppear { note("ready") }
     }
 }
 
@@ -338,6 +351,7 @@ struct ScrollChat: View {
 final class Delegate: NSObject, NSApplicationDelegate {
     var window: NSWindow?
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in note("closed") }
         let window = NSWindow(contentRect: NSRect(x: 60, y: 80, width: 620, height: 520), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Flux Gym"
         note("pid \(getpid())")

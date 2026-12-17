@@ -38,7 +38,7 @@ extension Toolbox {
     ]
     /// Everything Codex and Claude get.
     static var all: [ToolSpec] { always + (AppleData.isOn ? apple : []) }
-    private static let always = specs + direct + (CodeThreads.isAvailable ? coding : [])
+    private static let always = specs + reach + direct + (CodeThreads.isAvailable ? coding : [])
     nonisolated static let directReads: Set<String> = ["calendar_events", "reminders", "notes_find", "read_page", "shortcuts", "code_threads", "code_read", "apple_find", "apple_read"]
 
     func runDirect(_ name: String, _ args: [String: JSONValue]) async -> ToolOutcome? {

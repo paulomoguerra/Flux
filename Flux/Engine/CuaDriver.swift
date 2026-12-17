@@ -144,7 +144,7 @@ actor CuaConnection {
         if arguments["element_token"] != nil, arguments["session"] as? String != names.current {
             return ["flux_error": "the window has to be read again", "flux_stale": true]
         }
-        if let named = arguments["session"] as? String { arguments["session"] = names.current + (named.hasSuffix("-gate") ? "-gate" : "") }
+        if let named = arguments["session"] as? String { arguments["session"] = names.current + (["-gate", "-mouse"].first(where: named.hasSuffix) ?? "") }
         guard let id = send("tools/call", ["name": tool, "arguments": arguments]) else {
             close()
             return nil
