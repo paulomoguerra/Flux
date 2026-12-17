@@ -31,6 +31,8 @@ Try this first in a disposable chat. A successful submission can start work in t
 | “Me avisa quando terminar.” / “Quando terminar, clica em Publicar.” | The window in front stopped changing. Flux reads its text only on the Mac, for up to 2 hours, and cannot tell success from failure. |
 | “E coloca a data também.” / “Mas não envia ainda.” | Said while a model works, it joins that job. Nothing is sent while an addition is unread, and a message changed this way stays as a draft. |
 | “Desfaz tudo.” | Each thing the last task changed is still as Flux left it. It then says what stayed and what has no way back. |
+| “Marca dentista quinta às 15h.” / “O que eu tenho amanhã?” | The calendar confirmed the event. Also reminders, notes, an e-mail draft that is never sent, and the text of a public page. With Codex or Claude. |
+| “Deixa a sala pronta pra ver um filme.” | One of your Shortcuts plainly does that. One that sends, deletes or buys runs only when you asked for it. |
 | “Onde paramos?” | Local task history contains a relevant request and outcome. |
 
 The app also supports named buttons, browser tabs, voice notes, video controls, personal spelling corrections and reusable local routines. Coverage varies with what each app exposes through Accessibility.

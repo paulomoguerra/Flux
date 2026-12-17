@@ -523,7 +523,7 @@ private struct PrivacyPane: View {
             Section {
                 Toggle(pt ? "Incluir memórias e conversa recente" : "Include memories and recent conversation", isOn: $settings.shareContext)
             } header: { Text(pt ? "Modelos na nuvem" : "Cloud models") } footer: {
-                Hint(pt ? "O provedor recebe o pedido, o tipo de janela ativa e os resultados das ferramentas usadas, inclusive conteúdo da tela quando necessário. Esta opção acrescenta seu nome, memórias relevantes, atividade, três tarefas e até oito falas recentes." : "The provider receives the request, active workspace type and tool results, including screen content when needed. Turning this on adds your name, relevant memories, app activity, three tasks and up to eight recent messages.")
+                Hint(pt ? "O provedor recebe o pedido, o tipo de janela ativa e os resultados das ferramentas usadas, inclusive conteúdo da tela, do calendário, dos lembretes e das notas quando você pede algo sobre eles. Esta opção acrescenta seu nome, memórias relevantes, atividade, três tarefas e até oito falas recentes." : "The provider receives the request, active workspace type and tool results, including screen, calendar, reminder and note content when you ask about it. Turning this on adds your name, relevant memories, app activity, three tasks and up to eight recent messages.")
             }
             Section {
                 FolderRow(path: $settings.workspacePath, pt: pt)

@@ -32,6 +32,8 @@ Segure **Option + Espaço**, fale e solte. Um toque rápido alterna a escuta con
 - **Preencher campos** — “Troca Cidade por Natal”, “Apaga o que tá em Nome e escreve Ana”, “Limpa o campo Busca”.
 - **Aviso** — Com a janela na frente, diga “Me avisa quando terminar”, “Me avisa quando aparecer Aprovado” ou “Quando terminar, clica em Publicar”. O Flux diz que a janela parou de mudar, mas não sabe se deu certo. “Para de vigiar” cancela.
 - **Acrescentar no meio** — Enquanto um modelo trabalha, diga “E coloca a data também” ou “Mas não envia ainda”. Uma mensagem mudada assim fica como rascunho até você dizer “Envia”.
+- **Calendário, lembretes, notas, e-mail e páginas** (com Codex ou Claude) — “Marca dentista quinta às 15h”, “O que eu tenho amanhã?”, “Me lembra de comprar pão às 18h”, “Anota aí…”, “Rascunha um e-mail pra ana@example.com”, “O que saiu nesse site?”. O macOS pede sua permissão na primeira vez. Os rascunhos abrem no seu app de e-mail e nunca são enviados.
+- **Seus Atalhos** (com Codex ou Claude) — “Deixa a sala pronta pra ver um filme” roda o seu “Modo cinema”. Um atalho que envia, apaga ou compra só roda se você pediu isso.
 - **Desfazer a tarefa** — “Desfaz tudo” volta o que a última tarefa mudou, só enquanto continua como o Flux deixou, e diz o que não tem volta.
 - **Memória** — Diga “Onde paramos?” para retomar o contexto. O histórico de tarefas pode guardar até 20 registros por 12 horas. Você pode apagá-lo em Ajustes.
 

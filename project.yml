@@ -50,7 +50,9 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: "26.0"
         NSMicrophoneUsageDescription: Flux transcribes speech on this Mac while you hold the talk key or enable continuous listening. Mute or end listening from the pill.
-        NSAppleEventsUsageDescription: Flux asks the Finder to empty the Trash or eject disks when you tell it to.
+        NSAppleEventsUsageDescription: Flux writes and searches your notes, and asks the Finder to empty the Trash or eject disks, when you tell it to.
+        NSCalendarsFullAccessUsageDescription: Flux reads your calendar and adds events when you ask.
+        NSRemindersFullAccessUsageDescription: Flux reads, creates and ticks off reminders when you ask.
         NSHumanReadableCopyright: ""
     settings:
       base:

@@ -133,7 +133,7 @@ final class BridgeServer {
         guard request.headers["x-flux-token"] == token else { return Self.http(401, ["error": "unauthorized"]) }
         switch (request.method, request.path) {
         case ("GET", "/tools"):
-            let tools = Toolbox.specs.map { spec -> [String: Any] in
+            let tools = Toolbox.all.map { spec -> [String: Any] in
                 let function = spec.schema["function"] as? [String: Any] ?? [:]
                 return ["name": spec.name, "description": spec.description, "inputSchema": function["parameters"] ?? [:]]
             }
@@ -143,7 +143,7 @@ final class BridgeServer {
                 return Self.http(403, ["error": "This turn cannot operate the Mac."])
             }
             guard let call = try? JSONDecoder().decode(ToolCall.Function.self, from: request.body),
-                  Toolbox.specs.contains(where: { $0.name == call.name }) else {
+                  Toolbox.all.contains(where: { $0.name == call.name }) else {
                 return Self.http(400, ["error": "unknown tool"])
             }
             if !Toolbox.harmless.contains(call.name) { attemptedAction = true }

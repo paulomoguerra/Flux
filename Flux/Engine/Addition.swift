@@ -15,6 +15,9 @@ enum Addition {
     static func belongs(_ text: String) -> Bool {
         let said = QuickCommand.normal(QuickCommand.withoutLeadIn(text))
         let words = said.split(separator: " ").map(String.init)
+        // "Às 16h", "amanhã", "na sexta de manhã": a time on its own is about what is being made.
+        if words.count < 7, !text.contains("?"), said.range(of: #"^(?:e |and )?(?:(?:as|pras|para as|a partir das|das|at) (?:\d|uma|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|vinte|meio|meia)|(?:ao )?meio[ -]?dia|(?:(?:na|no|pra|para|on) )?(?:hoje|amanha|today|tomorrow|segunda|terca|quarta|quinta|sexta|sabado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)"#, options: .regularExpression) != nil,
+           !words.contains(where: { Agent.isOrderVerb($0) }) { return true }
         guard words.count > 1, !text.contains("?"), !HandsFree.isStop(text), OnDemandRequest.named(in: text) == nil else { return false }
         // "E depois abre o Safari" is for afterwards, and the queue already does that.
         if said.range(of: #"^(?:e |and )?(?:depois|quando|assim que|then|after|when)\b"#, options: .regularExpression) != nil { return false }

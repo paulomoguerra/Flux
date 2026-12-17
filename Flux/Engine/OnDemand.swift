@@ -154,7 +154,7 @@ final class OnDemandRunner {
     }
 
     private func brief(_ kind: JobKind, lang: Lang, workspace: URL?) -> String {
-        let tools = "open_app, find, press, double_click, right_click, scroll, type_text, press_keys, menu, open_url, look, quit_app, set_volume, say"
+        let tools = (workspace == nil ? Toolbox.specs : Toolbox.all).map(\.name).joined(separator: ", ")
         let language = lang == .pt ? "Brazilian Portuguese" : "English"
         var lines: [String]
         switch kind {
@@ -244,7 +244,7 @@ final class OnDemandRunner {
         // File access is limited to the workspace by Claude Code itself, not by the wording of the brief:
         // only these built-in tools exist, only workspace paths are allowed, and anything outside is blocked.
         var builtIns = ["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"]
-        var allowed = Toolbox.specs.map { "mcp__flux__\($0.name)" }
+        var allowed = Toolbox.all.map { "mcp__flux__\($0.name)" }
         allowed += ["Read(/\(workspace.path)/**)", "Edit(/\(workspace.path)/**)", "WebSearch", "WebFetch"]
         if settings.allowDelegateShell {
             builtIns.append("Bash")
@@ -332,7 +332,7 @@ final class OnDemandRunner {
 
         // codex exec has no interactive prompt. Only the local Flux bridge handles these
         // tools, with the same checks and in-app confirmations as the other providers.
-        let fluxTools = Toolbox.specs.map(\.name).filter { $0 != "system" && $0 != "delegate" }
+        let fluxTools = Toolbox.all.map(\.name).filter { $0 != "system" && $0 != "delegate" }
         let toolOptions = fluxTools.flatMap { ["-c", "mcp_servers.flux.tools.\($0).approval_mode=\"approve\""] }
         let arguments = [
             "exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",

@@ -33,12 +33,19 @@ struct PillText: Equatable {
         return .init(heading: pt ? "Ouvindo" : "Listening", body: "")
     }
 
+    private static let directly = [
+        "checking the calendar": "Vendo o calendário", "adding to the calendar": "Marcando no calendário", "checking reminders": "Vendo os lembretes",
+        "creating a reminder": "Criando um lembrete", "ticking off a reminder": "Concluindo um lembrete", "looking in Notes": "Procurando nas notas",
+        "writing a note": "Escrevendo uma nota", "preparing an e-mail": "Preparando um e-mail", "reading a page": "Lendo uma página",
+    ]
+
     private static func localized(_ detail: String, _ pt: Bool) -> String {
         guard pt else { return detail }
         let verbs = ["open": "Abrindo", "press": "Clicando em", "type": "Digitando", "keys": "Teclas",
-                     "quit": "Fechando", "volume": "Volume", "menu": "Menu"]
+                     "quit": "Fechando", "volume": "Volume", "menu": "Menu", "shortcut": "Atalho"]
         if detail == "scroll down" { return "Rolando para baixo" }
         if detail == "scroll up" { return "Rolando para cima" }
+        if let direct = directly[detail] { return direct }
         let parts = detail.split(separator: " ", maxSplits: 1)
         guard parts.count == 2, let verb = verbs[String(parts[0])] else { return detail }
         return "\(verb) \(parts[1])"

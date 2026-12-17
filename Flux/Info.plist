@@ -29,10 +29,14 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Flux asks the Finder to empty the Trash or eject disks when you tell it to.</string>
+	<string>Flux writes and searches your notes, and asks the Finder to empty the Trash or eject disks, when you tell it to.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Flux reads your calendar and adds events when you ask.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Flux transcribes speech on this Mac while you hold the talk key or enable continuous listening. Mute or end listening from the pill.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Flux reads, creates and ticks off reminders when you ask.</string>
 </dict>
 </plist>

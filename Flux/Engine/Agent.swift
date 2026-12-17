@@ -270,7 +270,9 @@ final class Agent {
             for call in calls {
                 try Task.checkCancellation()
                 onToolCall(call.function.name, call.function.arguments)
-                let outcome = await toolbox.execute(call.function.name, call.function.arguments)
+                // A small model may make up a tool it was never given.
+                let given = Toolbox.specs.contains { $0.name == call.function.name } || call.function.name == Toolbox.delegateSpec.name
+                let outcome = given ? await toolbox.execute(call.function.name, call.function.arguments) : ToolOutcome(text: "There is no tool called \(call.function.name).")
                 onToolResult(call.function.name, outcome.text)
                 history.append(.tool(call.function.name, outcome.text))
                 if outcome.declined {
@@ -330,7 +332,13 @@ final class Agent {
     nonisolated static func claimsAction(_ text: String) -> Bool {
         let line = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return line.contains(/^(?:(?:ok|claro|certo|sure)[,!. ]+)?(?:(?:eu |ja |i |i've )*(?:pronto|feito|cliquei|apertei|pressionei|enviei|mandei|escrevi|digitei|abri|fechei|apaguei|salvei|rolei|concluido|done|clicked|pressed|sent|typed|opened|closed|deleted|saved|scrolled)|(?:a )?mensagem (?:foi )?enviada|message (?:was )?sent)\b/)
+        return line.contains(/^(?:(?:ok|claro|certo|sure)[,!. ]+)?(?:(?:eu |ja |i |i've )*(?:pronto|feito|marquei|agendei|anotei|criei|adicionei|risquei|rascunhei|rodei|ativei|cliquei|apertei|pressionei|enviei|mandei|escrevi|digitei|abri|fechei|apaguei|salvei|rolei|concluido|done|added|created|scheduled|clicked|pressed|sent|typed|opened|closed|deleted|saved|scrolled)|(?:a )?mensagem (?:foi )?enviada|(?:(?:o|a|um|uma) )?(?:lembrete|evento|nota|rascunho|reminder|event|note)\b.{0,60}\b(?:criad|marcad|agendad|adicionad|salv|created|added)[a-z]*|message (?:was )?sent)\b/)
+    }
+
+    /// "Anota", "me lembra de", "agenda": orders that may come anywhere in the sentence and are not about a window.
+    nonisolated static func asksToRecord(_ text: String) -> Bool {
+        guard !text.contains("?") else { return false }
+        return AppIndex.fold(text).contains(/\b(?:anot(?:a|e|ar)|agend(?:a|e|ar)|marc(?:a|ar)|marque|lembr(?:a|e|ar)|rascunh(?:a|e|ar)|risc(?:a|ar)|risque|remind|schedule|draft|note down)\b/)
     }
 
     nonisolated static func soundsLikeAPromise(_ text: String) -> Bool {

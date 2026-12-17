@@ -34,7 +34,8 @@ struct ActionLedger {
         }
     }
 
-    enum Kind: Equatable { case control, focus, typing, commit, scroll, opening, quitting, sound }
+    /// `record` is something made without a window: an event, a reminder, a note, a shortcut run.
+    enum Kind: Equatable { case control, focus, typing, commit, scroll, opening, quitting, sound, record }
 
     struct Action: Equatable {
         var kind: Kind
@@ -78,6 +79,8 @@ struct ActionLedger {
             case "open_app": self.init(kind: .opening, app: "", target: "app \(text("name"))", guarded: false)
             case "open_url": self.init(kind: .opening, app: "", target: "url \(text("url"))", guarded: false)
             case "quit_app": self.init(kind: .quitting, app: "", target: "quit \(text("name"))", guarded: false)
+            case "calendar_add", "reminder_add", "reminder_done", "note_add", "run_shortcut", "mail_draft":
+                self.init(kind: .record, app: "", target: ([tool] + args.keys.sorted().map { "\($0)=\(text($0))" }).joined(separator: " "))
             case "set_volume": self.init(kind: .sound, app: "", target: "volume", guarded: false)
             default: return nil
             }
@@ -164,6 +167,8 @@ struct ActionLedger {
         let before = doubt.action
         guard action.app == before.app else { return false }
         if action.target == before.target, action.typed == before.typed { return true }
+        // The same note in other words would still be there twice.
+        if action.kind == .record, before.kind == .record { return action.target.split(separator: " ").first == before.target.split(separator: " ").first }
         // The same text in another field, or the rest of a text that landed in part, could leave it there twice.
         if let new = action.typed, let old = before.typed, !new.isEmpty, !old.isEmpty, new.contains(old) || old.contains(new) { return true }
         guard action.kind == .commit, !doubt.seen else { return false }

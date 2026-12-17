@@ -106,6 +106,8 @@ final class Toolbox {
     func startTask(_ text: String, continuing: Bool = false) {
         request = text
         Drawing.shared.touched = nil
+        web = WebTrail()
+        addedAt = nil
         rowsAreFresh = false
         unreadable = []
         ledger.reset()
@@ -137,6 +139,14 @@ final class Toolbox {
     var brainReads = true
     /// Marks the user's own words in a tool's answer, so a page that says "the user added" is only a page.
     private(set) var additionCode = ""
+
+    /// What this turn read from the web and from the user's own things.
+    var web = WebTrail()
+    /// Something being made that goes on to its end even when the turn is stopped.
+    var finishing: Task<Void, any Error>?
+    /// When a brain was last handed something the user added. What it asks for in the same breath was planned before reading it.
+    private var addedAt: ContinuousClock.Instant?
+    var hasUnheard: Bool { !unheard.isEmpty }
 
     func add(_ text: String) {
         additions.append(text)
@@ -197,7 +207,7 @@ final class Toolbox {
     var hasActed: Bool { ledger.acted }
 
     func unsupportedClaim(_ reply: String, for request: String) -> Bool {
-        !ledger.acted && Agent.looksLikeAnOrder(request) && Agent.claimsAction(reply)
+        !ledger.acted && (Agent.looksLikeAnOrder(request) || Agent.asksToRecord(request)) && Agent.claimsAction(reply)
     }
 
     /// What the driver answered to the actions of one tool call. Calls from the bridge may overlap, so each has its own.
@@ -209,6 +219,11 @@ final class Toolbox {
         let reply = await cua.call(tool, arguments)
         Self.delivery?.value.note(reply)
         return reply
+    }
+    /// Something left for the Mac without the driver, and no answer came back.
+    func lostTrack() {
+        Self.delivery?.value.tried = true
+        Self.delivery?.value.lost = true
     }
     /// Terra may select a semantic match even if it shares no words with the request.
     /// The fresh-row check and the safety gate still apply.
@@ -276,7 +291,7 @@ final class Toolbox {
     /// A question is being answered by a local model.
     var onlyReads = false
     /// Tools that change nothing on the Mac.
-    nonisolated static let harmless: Set<String> = ["find", "look", "say"]
+    nonisolated static let harmless: Set<String> = directReads.union(["find", "look", "say"])
 
     static let delegateSpec = ToolSpec(
         name: "delegate",
@@ -406,7 +421,9 @@ final class Toolbox {
         let step = describe(name, args), pid = target?.pid
         var uncertain = false
         var result: ToolOutcome
-        if action?.kind == .commit, !unheard.isEmpty || additions.contains(where: Addition.takesBack) {
+        if action?.kind == .record, !ordered, hasUnheard || addedAt.map({ $0.duration(to: .now) < .milliseconds(500) }) ?? false {
+            result = ToolOutcome(text: "\(Self.heldForAddition), because the user just added something. Read it and then do this with it included.")
+        } else if action?.kind == .commit, !unheard.isEmpty || additions.contains(where: Addition.takesBack) {
             // Sending cannot wait to hear the rest afterwards, and a "não envia" holds for the whole request.
             result = ToolOutcome(text: "\(Self.heldForAddition), because the user just added something. Read it, adjust the job, and only then do this if it still applies.")
         } else if !ordered, let action, let refusal = ledger.refusal(of: action) {
@@ -433,6 +450,7 @@ final class Toolbox {
                            operation: name, code: failed ? Diagnostics.reason(result.text) : "none", since: start)
         if !ordered, takesAdditions, brainReads, turn == ledger.turn {
             let added = takeUnheard()
+            if added != nil { addedAt = .now }
             result.addition = added
             result.aside = takeQuestions()
             // A model now and then goes on with the steps it had already planned, so it is told once more with the next answer.
@@ -478,7 +496,7 @@ final class Toolbox {
             return ToolOutcome(text: "Could not type: the requested field is no longer available.")
         }
         if !ordered {
-            // Controls of the Mac and the user's Shortcuts start only from the user's own words, never from a brain.
+            // Controls of the Mac start only from the user's own words, never from a brain.
             guard name != "system" else { return ToolOutcome(text: "There is no tool called system.") }
             var context = gateContext
             if name == "press_keys" {
@@ -554,7 +572,7 @@ final class Toolbox {
     static let onlyApp = ProcessInfo.processInfo.environment["FLUX_ONLY_APP"]
     /// FLUX_SHOW=1 brings the test copy's windows back, for captures.
     static let hidesItself = onlyApp != nil && ProcessInfo.processInfo.environment["FLUX_SHOW"] == nil
-    private func held(_ name: String, _ what: String) -> ToolOutcome? {
+    func held(_ name: String, _ what: String) -> ToolOutcome? {
         guard Self.onlyApp != nil else { return nil }
         print(String(format: "DID %.3f %@ %@", Date().timeIntervalSince1970, name, what))
         fflush(stdout)
@@ -585,6 +603,7 @@ final class Toolbox {
         if ["open_app", "open_url", "quit_app", "set_volume", "delegate", "system"].contains(name),
            let outcome = held(name, args.sorted { $0.key > $1.key }.compactMap(\.value.stringValue).joined(separator: " ")) { return outcome }
         #endif
+        if let outcome = await runDirect(name, args) { return outcome }
         switch name {
         case "open_app": return .init(text: await openApp(args["name"]?.stringValue ?? ""))
         case "find": return .init(text: await find(args["text"]?.stringValue ?? ""))
@@ -704,7 +723,7 @@ final class Toolbox {
         return "Opened \(appName). It has no window yet.\(notes)"
     }
 
-    private func noteOpening(pid: pid_t, name: String, running: Set<pid_t>, front: NSRunningApplication?) {
+    func noteOpening(pid: pid_t, name: String, running: Set<pid_t>, front: NSRunningApplication?) {
         if let front, front.processIdentifier != pid, front.processIdentifier != getpid() {
             remember(.cameFrom(pid: Int(front.processIdentifier), name: front.localizedName ?? ""))
         }

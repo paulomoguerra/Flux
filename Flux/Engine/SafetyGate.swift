@@ -196,6 +196,12 @@ enum SafetyGate {
             }
             return .safe
 
+        // A shortcut can do anything, and its name is all there is to judge it by.
+        case "run_shortcut":
+            let name = args["name"]?.stringValue ?? ""
+            guard !shortcutRisk(name).isEmpty else { return .safe }
+            return .confirm(.init(en: "Should I run the shortcut \(name)?", pt: "Posso rodar o atalho \(name)?"))
+
         case "open_url":
             let url = (args["url"]?.stringValue ?? "").lowercased()
             if url.contains("://") && !url.hasPrefix("http://") && !url.hasPrefix("https://") {
@@ -206,6 +212,21 @@ enum SafetyGate {
         default:
             return .safe
         }
+    }
+
+    /// The weighty words in a shortcut's name, in their plain form: "Apaga capturas" says the same as "Apagar capturas". Empty when it has none.
+    private static func shortcutRisk(_ name: String) -> String {
+        let folded = AppIndex.fold(name)
+        let words = folded.split { !$0.isLetter && $0 != "'" }.map(String.init)
+        var found = riskyWords.map { AppIndex.fold($0) }.filter { containsWord(folded, $0) }
+        for word in words {
+            if let base = ["limpa": "apagar", "limpe": "apagar", "limpar": "apagar", "clear": "delete", "clean": "delete"][word] { found.append(base) }
+            if sending.contains(word) { found.append("enviar") }
+            found += riskyWords.map { AppIndex.fold($0) }.filter { !$0.contains(" ") && Words.same(word, $0) }
+        }
+        // Turning off a light is not shutting down the Mac.
+        if !folded.contains(/\b(?:i?mac\w*|computador|computer|notebook|laptop)\b/) { found.removeAll { $0 == "desligar" } }
+        return Set(found).sorted().joined(separator: " ")
     }
 
     // MARK: - What was ordered
@@ -255,6 +276,7 @@ enum SafetyGate {
             let label = args["row"]?.intValue.flatMap(context.rowLabel) ?? ""
             return asks(request, for: label) && asks(request, for: context.dialogText)
         case "menu": return asks(request, for: args["path"]?.stringValue ?? "")
+        case "run_shortcut": return asks(request, for: shortcutRisk(args["name"]?.stringValue ?? ""))
         case "press_keys", "type_text":
             let said = Set(Negation.wanted(in: request))
             let key = tool == "press_keys" ? parseKeys(args["keys"]?.stringValue ?? "").key ?? "" : "return"

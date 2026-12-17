@@ -12,6 +12,10 @@ struct UndoLog {
         case volume(before: Toolbox.Sound, after: Toolbox.Sound)
         case system(what: String, before: String, after: String)
         case quit(bundleID: String, name: String)
+        case event(Agenda.Mark)
+        case reminder(Agenda.Mark)
+        case ticked(id: String, title: String)
+        case note(Agenda.Mark)
         /// A click, a key or a menu item: what it did is for the app to know.
         case pressed(String)
         /// Sending, deleting, paying: there is no way back.
@@ -32,6 +36,15 @@ struct UndoLog {
     mutating func begin(_ request: String) {
         keep()
         current = Entry(request: request, turn: current.turn + 1)
+    }
+
+    var turn: Int { current.turn }
+
+    /// Something that finished after its turn was stopped still belongs to that turn.
+    mutating func record(_ change: Change, turn: Int) {
+        if turn == current.turn { record(change) }
+        else if last?.turn == turn { last?.changes.append(change) }
+        else if turn < current.turn, last.map({ $0.turn < turn }) ?? true { last = Entry(request: "", changes: [change], turn: turn, at: Date()) }
     }
 
     mutating func record(_ change: Change) {
@@ -119,6 +132,7 @@ struct UndoLog {
 extension Toolbox {
     /// Puts back, from the last change to the first, whatever still stands as Flux left it. Nothing is claimed without looking again.
     func undoLastTask(stopped: Bool, pt: Bool) async -> String {
+        _ = try? await finishing?.value
         guard let entry = undo.take(stopped: stopped) else {
             if stopped { return pt ? "Parei a tarefa. Ela ainda não tinha mudado nada." : "I stopped the task. It had not changed anything yet." }
             return pt ? "Não tenho nenhuma tarefa para desfazer." : "There is no task to undo."
@@ -127,6 +141,10 @@ extension Toolbox {
         defer { isUndoing = false }
         var report = UndoLog.Report()
         var keptIn: Set<Int> = []
+        func took(_ gone: Bool, _ name: String) {
+            if gone { report.undone.append((pt ? "apaguei " : "deleted ") + name) }
+            else { report.kept.append(name + (pt ? " (mudou ou não está mais lá)" : " (it changed or is gone)")) }
+        }
         let sentFrom = Set(entry.changes.compactMap { if case .final(_, let pid) = $0 { pid } else { nil } })
         for (index, change) in entry.changes.enumerated().reversed() {
             if Task.isCancelled {
@@ -182,6 +200,15 @@ extension Toolbox {
                 guard NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty else { continue }
                 if Self.isFailure(await open(bundleID: bundleID, named: name).text) { report.kept.append(name) }
                 else { report.undone.append(pt ? "abri o \(name) de novo" : "opened \(name) again") }
+            case .event(let mark):
+                took(Agenda.shared.remove(event: mark), pt ? "o evento “\(mark.title)”" : "the event “\(mark.title)”")
+            case .reminder(let mark):
+                took(Agenda.shared.remove(reminder: mark), pt ? "o lembrete “\(mark.title)”" : "the reminder “\(mark.title)”")
+            case .note(let mark):
+                took(await Notes.remove(mark), pt ? "a nota “\(mark.title)”" : "the note “\(mark.title)”")
+            case .ticked(let id, let title):
+                if (try? await Agenda.shared.tick(id, done: false)) != nil { report.undone.append(pt ? "reabri o lembrete “\(title)”" : "reopened the reminder “\(title)”") }
+                else { report.kept.append(pt ? "o lembrete “\(title)”" : "the reminder “\(title)”") }
             case .cameFrom(let pid, let name):
                 guard let app = NSRunningApplication(processIdentifier: pid_t(pid)), !app.isTerminated, !app.isActive else { continue }
                 app.activate()
