@@ -94,6 +94,7 @@ struct Clicks: View {
                 Button("Pull requests") { hit("pulls") }
                 Button("Página 2") { hit("pagina 2") }
                 Button("Página 3") { hit("pagina 3") }
+                Button("Reproduzir") { hit("reproduzir") }
             }
             HStack(spacing: 18) {
                 // Only a picture: nothing tells the Mac that there is an X here.

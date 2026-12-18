@@ -28,7 +28,7 @@ extension Toolbox {
             return try await AppleData.shared.call(wanted, given)
         }
         guard !wanted.readsOnly else { return try await AppleData.shared.call(wanted, given) }
-        guard !wanted.destroys || SafetyGate.asksToChange(([request] + additions).joined(separator: ". ")) else {
+        guard !wanted.destroys || ([request, behind].compactMap { $0 } + additions).contains(where: SafetyGate.asksToChange) else {
             return .init(text: "Blocked: \(tool) changes or removes what the user has, and they did not ask for that. Ask them first.")
         }
         try ready()

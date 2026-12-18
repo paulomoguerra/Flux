@@ -51,6 +51,17 @@ final class ClaudeConnection {
         if state != .off { state = success ? .ready : .unavailable }
     }
 
+    /// The answer of a one-shot research process, run with `--output-format json`. Anything else is no answer.
+    nonisolated static func researchAnswer(_ result: ProcessResult) throws -> String {
+        guard result.status == 0, let data = result.stdout.data(using: .utf8),
+              let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              event["is_error"] as? Bool != true, let text = event["result"] as? String,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw JobError.noAnswer("Claude Code", status: result.status, detail: String(result.stderr.suffix(200)))
+        }
+        return text
+    }
+
     nonisolated static func decision(_ result: ProcessResult, acted: Bool) throws -> TerraDecision {
         // The process can emit notices after its result. Never use stderr or an intermediate model
         // message as an instruction, and never print a raw JSON event into the pill.

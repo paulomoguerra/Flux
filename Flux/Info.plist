@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>FluxRevision</key>
 	<string>$(FLUX_REVISION)</string>
 	<key>LSApplicationCategoryType</key>
@@ -32,6 +32,8 @@
 	<string>Flux writes and searches your notes, and asks the Finder to empty the Trash or eject disks, when you tell it to.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Flux reads your calendar and adds events when you ask.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Flux acompanha os downloads da pasta Downloads quando você pede e lê só o nome e o tamanho dos arquivos. Antes de abrir um download que você pediu para abrir, confere os primeiros bytes dele para checar se é seguro abrir.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
 	<key>NSMicrophoneUsageDescription</key>

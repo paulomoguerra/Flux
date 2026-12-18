@@ -40,14 +40,20 @@ enum Paths {
         return env
     }
 
+    /// True inside an XCTest run, where the app is the test host. Its startup work and its files are never the real ones.
+    static var isUnderTest: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
+
     #if DEBUG
     /// Debug builds can run beside the real app with their own preferences and files:
     /// `--headless` for terminal test runs, `--profile Name` for a second window.
+    /// A test host always gets a profile of its own, one per process. Its preferences (`AppSettings.store`), its support files
+    /// (`supportDirectory`) and its vault (the default `AppSettings.vaultPath`) all follow that profile, so none of them is the real one.
     static let profile: String? = {
         let arguments = CommandLine.arguments
         if arguments.contains("--headless"), !arguments.contains("--profile") { return "Headless" }
-        guard let flag = arguments.firstIndex(of: "--profile"), flag + 1 < arguments.count else { return nil }
-        return arguments[flag + 1]
+        if let flag = arguments.firstIndex(of: "--profile"), flag + 1 < arguments.count { return arguments[flag + 1] }
+        if isUnderTest { return "XCTest-\(ProcessInfo.processInfo.processIdentifier)" }
+        return nil
     }()
     #endif
 

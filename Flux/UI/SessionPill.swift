@@ -84,6 +84,8 @@ struct SessionPill: View {
     private var accent: Color { neon ? Neon.cyan : Ink.lilac }
     private var working: Bool { conductor.phase.isBusy && conductor.phase != .listening }
     private var showField: Bool { session && conductor.typing }
+    /// True while Flux is teaching an automation: the pill shows the count, and the only action on it discards that teaching.
+    private var teaching: Bool { conductor.automations.isTeaching }
 
     private var freshReply: TranscriptEntry? { hiddenReply == conductor.feedback?.id || floating ? nil : conductor.feedback }
     /// The compact pill says what Flux is doing; the answer is written near the pointer (FloatingText).
@@ -180,6 +182,7 @@ struct SessionPill: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(pt ? "Flux pronto, microfone desligado" : "Flux ready, microphone off")
             .help(pt ? "Arraste para mover" : "Drag to move")
+            if teaching { teachingChip }
             Button { conductor.startConversation() } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "mic").font(.system(size: 12, weight: .semibold))
@@ -195,7 +198,8 @@ struct SessionPill: View {
             icon(expanded ? "chevron.up" : "chevron.down", expanded ? (pt ? "Recolher" : "Collapse") : (pt ? "Expandir" : "Expand"),
                  quiet: true) { setExpanded(!expanded) }
             if expanded { options }
-            icon("xmark", pt ? "Ocultar até o próximo uso" : "Hide until next use", quiet: true, action: dismiss)
+            // While Flux is teaching, the indicator stays: it ends with the teaching, not with a click on the handle.
+            if !teaching { icon("xmark", pt ? "Ocultar até o próximo uso" : "Hide until next use", quiet: true, action: dismiss) }
         }
     }
 
@@ -224,6 +228,7 @@ struct SessionPill: View {
             .overlay { PillGrip(moved: moved).accessibilityHidden(true) }
             .accessibilityElement(children: .combine)
             .help(pt ? "Arraste para mover" : "Drag to move")
+            if teaching { teachingChip }
             if conductor.phase.question == nil {
                 icon(expanded ? "chevron.up" : "chevron.down", expanded ? (pt ? "Recolher texto" : "Collapse text") : (pt ? "Mostrar texto completo" : "Show full text")) {
                     setExpanded(!expanded)
@@ -365,6 +370,7 @@ struct SessionPill: View {
                 Button(pt ? "Permitir Esc duas vezes para parar…" : "Allow Esc Twice to Stop…") { InputWatch.requestInputMonitoring() }
             }
             Divider()
+            Button(pt ? "Como ensinar" : "How to teach") { conductor.teachingHelp() }
             Button(pt ? "Abrir Flux" : "Open Flux") {
                 NSApp.activate()
                 SessionPillController.console?.makeKeyAndOrderFront(nil)
@@ -380,6 +386,31 @@ struct SessionPill: View {
         .fixedSize()
         .accessibilityLabel(pt ? "Mais opções" : "More options")
         .help(pt ? "Mais opções" : "More options")
+    }
+
+    /// Teaching in progress: the count of steps so far, and one click discards only the teaching. Nothing is saved by it.
+    private var teachingChip: some View {
+        let count = conductor.automations.teachingStepCount
+        let steps = pt ? (count == 1 ? "1 passo" : "\(count) passos") : (count == 1 ? "1 step" : "\(count) steps")
+        return Button { conductor.discardTeaching() } label: {
+            HStack(spacing: 5) {
+                Circle().fill(Ink.amber).frame(width: 6, height: 6)
+                Text(pt ? "Ensinando" : "Teaching")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(steps)
+                    .font(.system(size: 11.5)).foregroundStyle(Ink.mist)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+        }
+        .buttonStyle(PillButton(accent: accent, tinted: true))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(pt ? "Ensinando, \(steps)" : "Teaching, \(steps)")
+        .accessibilityHint(pt ? "Descarta só o ensino. Nada é guardado." : "Discards only the teaching. Nothing is saved.")
+        .help(pt ? "Ensino em andamento: \(steps). Clique para descartar só o ensino. Para guardar, diga “terminei de ensinar”."
+                 : "Teaching in progress: \(steps). Click to discard only the teaching. To keep it, say “done teaching”.")
     }
 
     private func icon(_ symbol: String, _ label: String, highlighted: Bool = false, warning: Bool = false,

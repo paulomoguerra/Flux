@@ -37,6 +37,7 @@ final class SystemTurn {
     func noticeDraft(for request: String, shared: Bool) async {
         offered = nil
         movedOn = false
+        if shared { _ = await toolbox.read(maxAge: 1.5) }
         sharesTitle = shared
         let isRecent = context.draft.map { Date().timeIntervalSince($0.anchor.date) < 600 } ?? (written != nil)
         guard shared || isRecent && ChatContext.mayBeCorrection(request), let screen = await toolbox.read(maxAge: 1), let window = toolbox.target else { return }
@@ -758,6 +759,7 @@ final class SystemTurn {
             }
             return reply
         case .click:
+            if toolbox.rowsOffered, let row = Int(value) { return try await press(row: row, place: target, pt) }
             guard let screen = await toolbox.read(), let item = screen.exactly(value), item.isEnabled else {
                 throw TurnProblem(text: pt ? "Não encontrei um único controle chamado “\(value)”." : "No unique control named “\(value)” was found.", notOnScreen: value)
             }
@@ -781,7 +783,8 @@ final class SystemTurn {
             let possible = library().fitting(app: "Mac", title: "").filter { !$0.isLearned }
             let exact = Skill.find(request, in: possible) ?? Skill.find(SpokenNumber.digits(in: request), in: possible)
             if exact?.steps != [.system(value, target)] {
-                throw TurnProblem(text: pt ? "Não identifiquei o ajuste exato. Diga o controle e o valor." : "Name the exact control and value to change.")
+                throw TurnProblem(text: pt ? "Não identifiquei o ajuste exato. Diga o controle e o valor." : "Name the exact control and value to change.",
+                                  another: "mac_control \(value) \(target) is done only when the words name that setting of the Mac and nothing else. For play, pause or anything that belongs to what is on the screen, find its button in the window and press it.")
             }
             try check(await toolbox.execute("system", ["what": .string(value), "how": .string(target)], ordered: true), pt)
             return pt ? "Pronto." : "Done."
@@ -956,8 +959,13 @@ final class SystemTurn {
             try check(await toolbox.execute("press", ["row": .number(Double(row))], ordered: true), pt)
             return pt ? "Abri o menu \(title)." : "Opened the \(title) menu."
         }
-        let (problem, name) = await toolbox.runMenu([[title], [item, item + "*"]])
+        let (problem, name, copy) = await toolbox.runMenu([[title], [item, item + "*"]], ordered: true)
+        // A step the window guard held is said as it is, not as a menu that was not found.
+        if let problem, problem.hasPrefix("Blocked") { throw TurnProblem(text: problem) }
+        // A copying item is said to have copied only when the clipboard showed it; a copy that did not land is a failure.
+        if let copy, Toolbox.isFailure(copy.text) { throw TurnProblem(text: pt ? "Não consegui confirmar a cópia: a área de transferência não mudou." : copy.text) }
         if problem != nil { throw TurnProblem(text: pt ? "Não achei “\(item)” no menu \(title)." : "I could not find “\(item)” in the \(title) menu.", canFindOut: true) }
+        if copy?.check == .uncertain { return pt ? "Usei \(title) › \(name), mas não confirmei a cópia." : "Used \(title) › \(name), but the copy is not confirmed." }
         return pt ? "Usei \(title) › \(name)." : "Used \(title) › \(name)."
     }
 
@@ -970,6 +978,28 @@ final class SystemTurn {
 
     private func nothingHappened(_ name: String, _ pt: Bool) -> String {
         pt ? "Cliquei em “\(name)”, mas não vi nada mudar na janela." : "I clicked “\(name)”, but saw nothing change in the window."
+    }
+
+    /// A row of the window read for the brain before it decided, pressed through the same tool and checks as a press it made itself.
+    private func press(row: Int, place: String, _ pt: Bool) async throws -> String {
+        guard let label = toolbox.label(ofRow: row) else {
+            throw TurnProblem(text: pt ? "Não achei esse controle na janela." : "That control is not in the window.",
+                              another: "Row \(row) is not in the window that was read. Read it with find and press the right row with the tools.")
+        }
+        let outcome = await toolbox.execute("press", ["row": .number(Double(row))])
+        if outcome.declined { throw AgentStop.declined }
+        try Task.checkCancellation()
+        let name = label.isEmpty ? (pt ? "o controle" : "the control") : label
+        if outcome.text.hasPrefix("Could not verify the effect") {
+            return pt ? "Cliquei em \(name), mas não consegui ver se deu certo." : "I clicked \(name), but could not see whether it worked."
+        }
+        if outcome.text.hasPrefix(Toolbox.heldForAddition) { try check(outcome, pt) }
+        if outcome.needsReading || Toolbox.isFailure(outcome.text) {
+            throw TurnProblem(text: pt ? "Não consegui clicar em \(name)." : "I could not click \(name).",
+                              another: "Pressing row \(row) did not go through: \(outcome.text.prefix(200)) Read the window again with find and do it with the tools.")
+        }
+        let said = place.isEmpty ? name : "\(name) \(place.prefix(80))"
+        return pt ? "Cliquei em \(said)." : "Clicked \(said)."
     }
 
     private func reacted(since before: String?) async -> Bool {
@@ -1079,13 +1109,13 @@ final class SystemTurn {
 
     // MARK: - Conversations
 
-    private static let chatApps = ["whatsapp", "telegram", "messages", "mensagens", "messenger", "slack", "discord", "signal", "teams", "instagram"]
+    private nonisolated static let chatApps = ["whatsapp", "telegram", "messages", "mensagens", "messenger", "slack", "discord", "signal", "teams", "instagram"]
     /// The chat app used last, for "manda pro Murilo que…" said while looking at something else.
     private var lastChatApp: String?
 
     /// A window of conversations with people. A field to write in is not enough: assistants and comment boxes have one too.
     private static func isChat(_ screen: Screen) -> Bool { screen.chatName != nil || isChatApp(screen.app) }
-    static func isChatApp(_ name: String) -> Bool { chatApps.contains { QuickCommand.normal(name).contains($0) } }
+    nonisolated static func isChatApp(_ name: String) -> Bool { chatApps.contains { QuickCommand.normal(name).contains($0) } }
 
     /// Goes to the app where a conversation is asked for, and returns the request without the app's name.
     private func inChatApp(_ said: String, _ pt: Bool) async throws -> String {
@@ -1622,7 +1652,9 @@ final class SystemTurn {
             try check(await toolbox.execute("double_click", ["row": .number(Double(control.row))], ordered: true), pt)
             return control.label
         case .menu(let path):
-            let (problem, item) = await toolbox.runMenu(path)
+            let (problem, item, copy) = await toolbox.runMenu(path, ordered: true)
+            if let problem, problem.hasPrefix("Blocked") { throw TurnProblem(text: problem) }
+            if let copy, Toolbox.isFailure(copy.text) { throw TurnProblem(text: pt ? "Não consegui confirmar a cópia." : copy.text, foundNothing: false) }
             if problem != nil { throw TurnProblem(text: pt ? "Não achei “\(path.last?.first ?? "")” nos menus." : "I could not find “\(path.last?.first ?? "")” in the menus.", foundNothing: true) }
             return item
         case .keys(let keys): try check(await toolbox.execute("press_keys", ["keys": .string(keys)], ordered: true), pt)
@@ -1758,6 +1790,8 @@ struct TurnProblem: LocalizedError {
     var notOnScreen: String?
     /// A control that was pressed and nothing was seen to change. A model may look whether it worked, and try with the mouse.
     var inVain: String?
+    /// What the model chose could not be carried out as it stands, and why. Nothing was done, so it may find another way.
+    var another: String?
     var errorDescription: String? { text }
 }
 

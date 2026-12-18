@@ -16,6 +16,8 @@ struct WatchRequest: Equatable {
     var followUp: String?
     /// Nothing says what is to finish, so while Flux is working it means Flux's own job.
     var isBare = false
+    /// Only an error is waited for: a new line that says "erro", "error", "falhou" or "failed" ends the watch, whatever `condition` says.
+    var failing = false
 
     enum Order: Equatable { case start(WatchRequest), stop, list }
 
@@ -25,6 +27,8 @@ struct WatchRequest: Equatable {
             || matches(said, #"^nao precisa (?:mais )?(?:me )?(?:avisar|vigiar|ficar de olho)\b"#)
             || matches(said, #"^(?:stop|cancel) (?:the )?(?:watching|watch|watches|alert|alerts)\b"#) { return .stop }
         if matches(said, #"^(?:o )?que (?:e que )?(?:voce|tu|vc) (?:esta|ta) (?:vigiando|esperando|monitorando)\b|^what are you (?:watching|waiting for)\b"#) { return .list }
+        // A download, an app that closes or an app coming back is an automation's (FluxAutomations answers it), not a window's.
+        if AutomationNatural.owns(text) { return nil }
         return read(text).map(Order.start)
     }
 
@@ -149,6 +153,8 @@ struct WatchJudge {
     /// How long a window that was changing has to stay the same to count as finished.
     static let quiet: TimeInterval = 12
     let condition: WatchRequest.Condition
+    /// Only a new error line counts, so the condition is not read.
+    let failing: Bool
     private let first: WindowText
     private var last: WindowText
     private var changedAt: Date?
@@ -156,21 +162,30 @@ struct WatchJudge {
     private var idleReads = 0
     private var candidate: String?
 
-    init(_ condition: WatchRequest.Condition, first: WindowText) {
+    init(_ condition: WatchRequest.Condition, first: WindowText, failing: Bool = false) {
         self.condition = condition
+        self.failing = failing
         self.first = first
         last = first
         wasBusy = first.isBusy
     }
 
     /// True when the word asked for is on the window from the start, so there is nothing to wait for.
-    var alreadyThere: Bool { if case .appears(let word) = condition { first.count(of: word) > 0 } else { false } }
+    var alreadyThere: Bool { if !failing, case .appears(let word) = condition { first.count(of: word) > 0 } else { false } }
     var startsBusy: Bool { first.isBusy }
+
+    /// Words that say something went wrong, as the window shows them.
+    static func isFailure(_ line: String) -> Bool {
+        QuickCommand.normal(line).range(of: #"\b(?:erro|error|falhou|falhar|failed|failure|falha|exception)\b"#, options: .regularExpression) != nil
+    }
 
     mutating func feed(_ now: WindowText, at date: Date) -> Seen? {
         defer { last = now }
         let changed = now.lines != last.lines
         if changed { changedAt = date }
+        if failing {
+            return news(in: now, since: first).first(where: Self.isFailure).map { .line($0) }
+        }
         switch condition {
         case .appears(let word):
             return now.count(of: word) > first.count(of: word) ? .line(word) : nil
@@ -251,7 +266,7 @@ final class Watcher {
             closeIfIdle()
             return .unreadable
         }
-        let judge = WatchJudge(request.condition, first: first)
+        let judge = WatchJudge(request.condition, first: first, failing: request.failing)
         if judge.alreadyThere {
             closeIfIdle()
             return .alreadyThere

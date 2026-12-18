@@ -49,4 +49,16 @@ import Testing
         #expect(!settings.hearsTwice && settings.loadedRecognizer == SpeechRecognizer.parakeet.rawValue)
         #expect(!SpokenLanguage.english.isPortuguese)
     }
+
+    /// The language picked in Settings is the one the app opens with next time, and the one the recognizer is told.
+    @Test @MainActor func theChosenLanguageSurvivesARestart() throws {
+        let name = "SecondEarTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        for language in SpokenLanguage.allCases {
+            AppSettings(defaults: defaults).spokenLanguage = language
+            let reopened = AppSettings(defaults: defaults)
+            #expect(reopened.spokenLanguage == language && reopened.spokenLanguage.code == language.code)
+        }
+    }
 }

@@ -2,9 +2,17 @@
 import AppKit
 
 /// Debug builds only. Drives full turns without the interface or a microphone, so the loop can be checked from a terminal:
-///   Flux --headless --text "Abre a calculadora" [--audio command.wav] [--yes | --approve N] [--speak] [--fresh] [--brain claude|codex|local] [--first] [--stop-after seconds]
+///   FLUX_ONLY_APP=<bundle id> Flux --headless --profile NAME --text "Abre a calculadora" [--audio command.wav] [--yes | --approve N] [--speak] [--fresh] [--learn] [--share] [--brain claude|codex|local] [--first] [--stop-after seconds]
+/// A run has its own profile (`--profile NAME`, or `Headless` when none is named), so it never reads or writes the real preferences
+/// or files. Inputs act only on the app named by FLUX_ONLY_APP, and never on the real desktop. `--fresh` clears only that profile.
 enum Headless {
     static func run() -> Never {
+        // Without a profile of its own, a run would use the real preferences and files, so it stops before touching either.
+        guard let profile = Paths.profile, !profile.isEmpty, !profile.hasPrefix("-"),
+              Paths.supportDirectory.lastPathComponent == "Flux-\(profile)" else {
+            print("Headless: use --profile NAME (not a flag) or leave it out for the Headless profile. The real Flux profile is never used by a test run.")
+            exit(2)
+        }
         let arguments = Array(CommandLine.arguments.dropFirst())
         var inputs: [(kind: String, value: String)] = []
         var index = 0
@@ -27,7 +35,7 @@ enum Headless {
             case "--approve": approvals = Int(value); index += 1
             case "--speak": speak = true
             case "--recognizer":
-                recognizer = ["whisper": .whisperTurbo, "apple": .apple][value] ?? .parakeet
+                recognizer = ["whisper": .whisperTurbo, "apple": .apple, "cohere": .cohere, "nano": .cohereNano][value] ?? .parakeet
                 index += 1
             case "--meanwhile": meanwhile = value; index += 1
             case "--stop-after": stopAfter = Double(value); index += 1
@@ -37,6 +45,12 @@ enum Headless {
             default: break
             }
             index += 1
+        }
+
+        // Inputs act only on the test app. Without FLUX_ONLY_APP there is nothing to act on, so the real desktop is never used.
+        if !(inputs.isEmpty && roundTrips.isEmpty), ProcessInfo.processInfo.environment["FLUX_ONLY_APP"] == nil {
+            print("Headless: inputs need FLUX_ONLY_APP=<bundle id of the test app>. A test never acts on the real desktop.")
+            exit(2)
         }
 
         // Offline speaker evaluation never stores a profile or forwards a command.
@@ -125,13 +139,26 @@ enum Headless {
 
         Task { @MainActor in
             let settings = AppSettings.shared
+            print("PROFILE \(profile) support=\(Paths.supportDirectory.path)")
+            if let only = Toolbox.onlyApp {
+                let running = !NSRunningApplication.runningApplications(withBundleIdentifier: only).isEmpty
+                // With no fixture running, nothing can be acted on: the turns still run, and the harness checks that no action happened.
+                print("FIXTURE \(only) running=\(running)")
+            }
             // Test runs keep their own vault and never touch the real one.
             settings.vaultPath = Paths.supportDirectory.appendingPathComponent("HeadlessVault").path
             if arguments.contains("--fresh") {
+                // Only this pinned test profile: its own vault, conversation, task and automation records. Nothing outside it.
                 try? FileManager.default.removeItem(at: settings.vaultURL)
-                try? FileManager.default.removeItem(at: Paths.supportDirectory.appendingPathComponent("conversation.json"))
+                for file in ["conversation.json", "trail.json", "tasks.json", "agent-session.json"] {
+                    try? FileManager.default.removeItem(at: Paths.supportDirectory.appendingPathComponent(file))
+                }
+                try? FileManager.default.removeItem(at: Paths.supportDirectory.appendingPathComponent("Automations/jobs.json"))
             }
             settings.speakReplies = speak
+            // Nothing from the real Mac is read: no Apple data, no activity tracking and no telemetry, unless a test names it.
+            settings.appleData = arguments.contains("--apple-data")
+            settings.shareTelemetry = false
             settings.keepWarm = false
             settings.askBeforeDelegating = true
             settings.recognizer = recognizer
@@ -140,12 +167,19 @@ enum Headless {
                 settings.workspacePath = folder
                 settings.shareContext = arguments.contains("--share")
                 settings.fastDecisions = arguments.contains("--fast-decisions")
-                settings.rememberThings = false
+                settings.rememberThings = arguments.contains("--remember")
                 settings.trackActivity = false
-                settings.keepJournal = false
-                settings.learnSkills = false
+                settings.keepJournal = arguments.contains("--remember")
+                // Learning is off unless a demonstration asks for it.
+                settings.learnSkills = arguments.contains("--learn")
+                // Task memory is left as the profile has it, unless a run names it: --task-memory or --remember turn it on, --no-task-memory off.
+                if arguments.contains("--no-task-memory") { settings.taskMemory = false }
+                else if arguments.contains("--task-memory") || arguments.contains("--remember") { settings.taskMemory = true }
+                print("MODE share=\(settings.shareContext) taskMemory=\(settings.taskMemory) keepJournal=\(settings.keepJournal) learn=\(settings.learnSkills) appleData=\(settings.appleData)")
                 settings.userName = "Test"
                 settings.modelEffort = .low
+                // The one a person gets when they choose Claude, and not the cheapest.
+                settings.claudeModel = arguments.firstIndex(of: "--claude-model").flatMap { ClaudeModel(rawValue: arguments[$0 + 1]) } ?? .sonnet
                 settings.codexModel = arguments.contains("--luna") ? .luna : arguments.firstIndex(of: "--codex-model").flatMap { CodexModel(rawValue: arguments[$0 + 1]) } ?? .terra
             }
             settings.firstBrain = arguments.contains("--first") ? .onDemand : .fast

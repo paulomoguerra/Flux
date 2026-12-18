@@ -2,11 +2,23 @@ import Foundation
 
 /// One thing Flux managed to do in an app, written as the steps that worked.
 struct Recipe: Equatable {
+    /// How the recipe was learned. `observed`: it worked, and is only a hint until it has worked twice. `taught`: the person asked for
+    /// it. `verified`: it worked after a failure, another way.
+    enum Source: String, Equatable { case observed, taught, verified }
+
     var request: String
     var steps: [String]
     var uses = 1
     var failures = 0
     var updated = ""
+    var source = Source.observed
+    /// Past the limit of active recipes. Kept in the file under "Archived", never shown or replayed.
+    var archived = false
+
+    /// Whether the recipe may be replayed as a method. It must be plain, not archived, and either taught or verified, or seen working twice.
+    var replayable: Bool {
+        !archived && MemoryGuard.recipeBlockReason(request: request, steps: steps) == nil && (source != .observed || uses >= 2)
+    }
 }
 
 /// What is known about operating one app: free-form notes and saved recipes.
@@ -15,6 +27,7 @@ struct AppSkill: Equatable {
     var notes: [String] = []
     var recipes: [Recipe] = []
 
+    /// Active recipes per app. Past it, the least used and oldest are archived in the same file, not dropped.
     static let recipeLimit = 20
 
     static func parse(_ markdown: String, app: String) -> AppSkill {
@@ -29,7 +42,7 @@ struct AppSkill: Equatable {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("### ") {
                 close()
-                current = Recipe(request: String(line.dropFirst(4)), steps: [])
+                current = Recipe(request: String(line.dropFirst(4)), steps: [], archived: section == "archived")
             } else if line.hasPrefix("## ") {
                 close()
                 section = line.dropFirst(3).lowercased()
@@ -40,6 +53,10 @@ struct AppSkill: Equatable {
                 current?.failures = Self.number(after: "failures:", in: line) ?? 0
                 if let range = line.range(of: #"updated:\s*([0-9-]+)"#, options: .regularExpression) {
                     current?.updated = line[range].replacingOccurrences(of: "updated:", with: "").trimmingCharacters(in: .whitespaces)
+                }
+                if let range = line.range(of: #"source:\s*([a-z]+)"#, options: .regularExpression) {
+                    let word = line[range].replacingOccurrences(of: "source:", with: "").trimmingCharacters(in: .whitespaces)
+                    current?.source = Recipe.Source(rawValue: word) ?? .observed
                 }
             } else if line.hasPrefix("- ") {
                 let item = String(line.dropFirst(2))
@@ -59,32 +76,51 @@ struct AppSkill: Equatable {
         var lines = ["# \(app)", "", "What Flux learned to do in this app. To teach it something, write a file in the folder above this one.", "", "## Notes"]
         lines += notes.map { "- \($0)" }
         lines += ["", "## Recipes"]
-        for recipe in recipes {
-            lines += ["### \(recipe.request)"]
-            lines += recipe.steps.map { "- \($0)" }
-            lines += ["<!-- uses: \(recipe.uses), failures: \(recipe.failures), updated: \(recipe.updated) -->", ""]
+        for recipe in recipes where !recipe.archived {
+            lines += Self.block(recipe)
+        }
+        let archived = recipes.filter(\.archived)
+        if !archived.isEmpty {
+            lines += ["", "## Archived", "Kept for the record: never shown or replayed.", ""]
+            for recipe in archived { lines += Self.block(recipe) }
         }
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// Saves steps that worked. A request close to an existing one replaces it and counts as another use.
-    mutating func record(request: String, steps: [String], on date: Date = Date()) {
+    private static func block(_ recipe: Recipe) -> [String] {
+        ["### \(recipe.request)"] + recipe.steps.map { "- \($0)" }
+            + ["<!-- uses: \(recipe.uses), failures: \(recipe.failures), updated: \(recipe.updated), source: \(recipe.source.rawValue) -->", ""]
+    }
+
+    /// Saves steps that worked. A request close to an existing one replaces it and counts as another use. Returns false, and saves
+    /// nothing, when the request or the steps are not fit to keep: a negated request, a secret, or nothing to repeat.
+    @discardableResult
+    mutating func record(request: String, steps: [String], on date: Date = Date(), source: Recipe.Source = .observed) -> Bool {
         let title = request.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces).prefix(90)
-        guard !title.isEmpty, !steps.isEmpty else { return }
+        guard !title.isEmpty, !steps.isEmpty else { return false }
+        guard MemoryGuard.recipeBlockReason(request: String(title), steps: steps) == nil else { return false }
         let stamp = ActivityLog.key(for: date)
         let words = MemoryStore.stems(String(title))
-        if let index = recipes.firstIndex(where: { MemoryStore.similarity(MemoryStore.stems($0.request), words) >= 0.6 }) {
+        if let index = recipes.firstIndex(where: { !$0.archived && MemoryStore.similarity(MemoryStore.stems($0.request), words) >= 0.6 }) {
             recipes[index].steps = steps
             recipes[index].uses += 1
             recipes[index].updated = stamp
+            if source != .observed { recipes[index].source = source }
         } else {
-            recipes.append(Recipe(request: String(title), steps: steps, updated: stamp))
+            recipes.append(Recipe(request: String(title), steps: steps, updated: stamp, source: source))
         }
-        if recipes.count > Self.recipeLimit {
-            recipes.sort { ($0.uses, $0.updated) > ($1.uses, $1.updated) }
-            recipes = Array(recipes.prefix(Self.recipeLimit))
-        }
+        archiveOverflow()
+        return true
+    }
+
+    /// Past the limit, the least used and oldest recipes are archived: they stay in the file and are no longer used.
+    private mutating func archiveOverflow() {
+        let active = recipes.indices.filter { !recipes[$0].archived }
+        let excess = active.count - Self.recipeLimit
+        guard excess > 0 else { return }
+        let victims = active.sorted { (recipes[$0].uses, recipes[$0].updated) < (recipes[$1].uses, recipes[$1].updated) }.prefix(excess)
+        for index in victims { recipes[index].archived = true }
     }
 
     /// The person said the last attempt failed. A recipe used once is dropped; a proven one gets a strike first.
@@ -101,9 +137,11 @@ struct AppSkill: Equatable {
         return false
     }
 
+    /// Recipes close to the request that may be shown as hints. Archived and blocked ones never are.
     func bestRecipes(for request: String, count: Int = 2) -> [Recipe] {
         let words = MemoryStore.stems(request)
         return recipes
+            .filter { !$0.archived && MemoryGuard.recipeBlockReason(request: $0.request, steps: $0.steps) == nil }
             .map { (recipe: $0, score: MemoryStore.similarity(MemoryStore.stems($0.request), words)) }
             .filter { $0.score >= 0.3 }
             .sorted { $0.score > $1.score }
@@ -139,11 +177,22 @@ struct SkillBook {
         return skill
     }
 
-    func save(_ skill: AppSkill) {
-        try? FileManager.default.createDirectory(at: learned, withIntermediateDirectories: true)
-        var skill = skill
-        skill.notes = []
-        try? skill.markdown.write(to: file(for: skill.app), atomically: true, encoding: .utf8)
+    /// Writes the app's learned file. Returns nil when it was written; otherwise the reason names the file only.
+    @discardableResult
+    func save(_ skill: AppSkill) -> MemoryError? {
+        let target = file(for: skill.app)
+        let name = "Skills/Learned/" + target.lastPathComponent
+        let link = try? target.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink
+        guard link != true else { return .linkRefused(file: name) }
+        do {
+            try FileManager.default.createDirectory(at: learned, withIntermediateDirectories: true)
+            var skill = skill
+            skill.notes = []
+            try skill.markdown.write(to: target, atomically: true, encoding: .utf8)
+            return nil
+        } catch {
+            return .writeFailed(file: name)
+        }
     }
 
     /// The general notes in `Mac.md`, shown to the brain on every request.
@@ -156,7 +205,7 @@ struct SkillBook {
         var apps = 0
         var recipes = 0
         for url in files where url.pathExtension == "md" && url.lastPathComponent != "Mac.md" {
-            let count = AppSkill.parse((try? String(contentsOf: url, encoding: .utf8)) ?? "", app: "").recipes.count
+            let count = AppSkill.parse((try? String(contentsOf: url, encoding: .utf8)) ?? "", app: "").recipes.filter { !$0.archived }.count
             if count > 0 {
                 apps += 1
                 recipes += count

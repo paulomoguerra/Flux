@@ -320,7 +320,21 @@ struct SkillLibrary {
 
     /// What applies in this window, the closest fit first: the site, then the app, then the whole Mac.
     func fitting(app: String, title: String) -> [Skill] {
-        Self.fitting(Self.read(folder) + Self.read(folder.appendingPathComponent("Learned")) + Self.builtIn, app: app, title: title)
+        Self.fitting(Self.read(folder) + Self.replayable(in: folder.appendingPathComponent("Learned", isDirectory: true)) + Self.builtIn,
+                     app: app, title: title)
+    }
+
+    /// Skills Flux learned from its own work. One is replayed only while its request is plain and its method was taught, verified after a
+    /// failure, or seen working twice. A negated request, such as "Não cancelar", is never replayed, however often it worked. The file
+    /// itself is not changed: the line stays where it is.
+    static func replayable(in folder: URL) -> [Skill] {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "md" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return files.flatMap { file -> [Skill] in
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+            let allowed = Set(AppSkill.parse(text, app: "").recipes.filter(\.replayable).map(\.request))
+            return parse(text).filter { allowed.contains($0.title) }
+        }
     }
 
     static func fitting(_ skills: [Skill], app: String, title: String) -> [Skill] {

@@ -5,6 +5,13 @@ import Vision
 /// over it, an item of a context menu. Only Codex and Claude get these: they need to see the picture.
 extension Toolbox {
     static let reach: [ToolSpec] = [
+        .init(name: "watch_window", description: "Keep watch on the window in front after this request ends, and tell the user, or do something, when it happens. For “me avisa quando…”, “quando terminar de copiar, abre”.",
+              params: [.init(name: "until", type: "string", description: "finished, changed, answered, or text for a word to appear"),
+                       .init(name: "text", type: "string", description: "The word, for text", required: false),
+                       .init(name: "then", type: "string", description: "What to do then, as an order in the user's words. Empty to only tell them", required: false)]),
+        .init(name: "undo", description: "Put back what Flux did in the last request that changed something.", params: []),
+        .init(name: "flux_window", description: "Flux's own main window, which no other tool reaches.",
+              params: [.init(name: "action", type: "string", description: "minimize, close or show")]),
         .init(name: "close_window", description: "Close the window in front, as its X does. Not for quitting the app.", params: []),
         .init(name: "context_menu", description: "Right-click a control and choose an item of the menu that opens, such as Copiar imagem.",
               params: [.init(name: "row", type: "integer", description: "Row number from find"),
@@ -55,8 +62,29 @@ extension Toolbox {
 
     func runReach(_ name: String, _ args: [String: JSONValue], aimed row: Row?) async -> ToolOutcome? {
         switch name {
+        case "watch_window":
+            let text = (args["text"]?.stringValue ?? "").trimmingCharacters(in: .whitespaces), then = (args["then"]?.stringValue ?? "").trimmingCharacters(in: .whitespaces)
+            let condition: WatchRequest.Condition
+            switch args["until"]?.stringValue {
+            case "finished": condition = .finished
+            case "changed": condition = .changed
+            case "answered": condition = .answered
+            case "text" where !text.isEmpty: condition = .appears(text)
+            default: return .init(text: "Give finished, changed, answered, or text with the word to wait for.")
+            }
+            // It will run later as the user's own order, so nothing weighty goes in that they did not say now.
+            let said = Set(Negation.wanted(in: ([request] + additions).joined(separator: ". ")))
+            guard Negation.wanted(in: then).allSatisfy({ !SafetyGate.isWeightyWord($0) || said.contains($0) }) else {
+                return .init(text: "Blocked: “\(then.prefix(80))” sends, deletes or buys, and the user did not say so. Watch without it and tell them.")
+            }
+            return .init(text: await onWatch(WatchRequest(condition: condition, followUp: then.isEmpty ? nil : then)))
+        case "undo":
+            guard AppIndex.fold(request).contains(/\b(?:desfa[zc]\w*|undo|revert\w*|volt[ae]r?|como (?:era|estava)|put (?:it )?back)\b/) else { return .init(text: "Blocked: the user did not ask to undo anything.") }
+            guard !hasActed else { return .init(text: "Blocked: this request already changed something, so the last task is no longer the one they mean. Tell them.") }
+            return .init(text: await onUndo())
+        case "flux_window": return .init(text: onOwnWindow(args["action"]?.stringValue ?? ""))
         case "close_window": return .init(text: await closeWindow())
-        case "context_menu": return .init(text: await contextMenu(args["item"]?.stringValue ?? "", rowNumber: args["row"]?.intValue))
+        case "context_menu": return await contextMenu(args["item"]?.stringValue ?? "", rowNumber: args["row"]?.intValue)
         case "mouse": return .init(text: await mouse(args, over: row))
         case "notifications":
             let shown = await banners()
@@ -105,21 +133,23 @@ extension Toolbox {
 
     // MARK: - A context menu
 
-    private func contextMenu(_ wanted: String, rowNumber: Int?) async -> String {
+    /// Opens the menu of a row and chooses an item in it. Choosing is accepted when the driver takes the click; a copying item is then
+    /// looked for on the clipboard, and is said to have copied only when it did.
+    private func contextMenu(_ wanted: String, rowNumber: Int?) async -> ToolOutcome {
         guard let current = await ensureWindow(), let id = current.windowID, let rowNumber, let aimed = reachToken(rowNumber) else {
-            return "That row is not in the last find result. Call find first."
+            return ToolOutcome(text: "That row is not in the last find result. Call find first.")
         }
         onAction("context menu")
         // Opening a menu changes nothing, and what is chosen in it is recorded by itself.
         var reply = await cua.call("right_click", ["element_token": aimed.token, "session": aimed.session])
         if reply.failureText != nil, !reply.mayHaveHappened {
             reply = await cua.call("right_click", ["element_token": aimed.token, "session": aimed.session, "delivery_mode": "foreground"])
-            if let failure = reply.failureText, !reply.mayHaveHappened { return "Could not open the menu: \(failure.prefix(200))." }
+            if let failure = reply.failureText, !reply.mayHaveHappened { return ToolOutcome(text: "Could not open the menu: \(failure.prefix(200)).") }
         }
         forgetWindow()
         var items: [(name: String, token: String, enabled: Bool)] = []
         for wait in [120, 250, 450] where items.isEmpty {
-            do { try await Task.sleep(for: .milliseconds(wait)) } catch { return "Stopped by the user." }
+            do { try await Task.sleep(for: .milliseconds(wait)) } catch { return ToolOutcome(text: "Stopped by the user.") }
             // The menu is listed with the window it came from, or is a window of its own.
             for window in [id] + (await windows(of: current.pid) ?? []).filter({ $0 != id }).sorted(by: >).prefix(3) where items.isEmpty {
                 guard let read = await elements(of: current.pid, window) else { continue }
@@ -134,48 +164,51 @@ extension Toolbox {
         let names = items.map(\.name).joined(separator: ", ")
         func dismiss() async { _ = await cua.call("press_key", ["pid": current.pid, "window_id": id, "key": "escape", "session": CuaDriver.session]) }
         let folded = AppIndex.fold(wanted)
-        guard !wanted.isEmpty else { await dismiss(); return "This menu has: \(names). It is closed again; call context_menu with one of these." }
+        guard !wanted.isEmpty else { await dismiss(); return ToolOutcome(text: "This menu has: \(names). It is closed again; call context_menu with one of these.") }
         let found = items.filter { AppIndex.fold($0.name) == folded }, near = items.filter { AppIndex.fold($0.name).contains(folded) }
         guard let item = found.count == 1 ? found[0] : found.isEmpty && near.count == 1 ? near[0] : nil, item.enabled else {
             await dismiss()
-            return "There is no “\(wanted)” to choose in that menu. It has: \(names)."
+            return ToolOutcome(text: "There is no “\(wanted)” to choose in that menu. It has: \(names).")
         }
         // The name asked for was weighed before; this is the name that is there.
-        guard !SafetyGate.isRisky(label: item.name) || SafetyGate.asks(request, for: item.name) else {
+        guard !SafetyGate.isRisky(label: item.name) || isAsked(item.name) else {
             await dismiss()
-            return "Blocked: “\(item.name)” was not asked for."
+            return ToolOutcome(text: "Blocked: “\(item.name)” was not asked for.")
         }
+        // The clipboard is counted just before the item is chosen, so a copy is seen against what was there then.
+        let before = ClipboardCheck.changeCount
         let chosen = await act("click", ["element_token": item.token, "session": CuaDriver.session, "post_action_wait": "none"])
-        if let failure = chosen.failureText { return "Could not choose “\(item.name)”: \(failure.prefix(200))." }
-        return "Chose “\(item.name)”."
+        if let failure = chosen.failureText { return ToolOutcome(text: "Could not choose “\(item.name)”: \(failure.prefix(200)).") }
+        return await chosenProof(item.name, before: before, ordered: isOrdered)
     }
 
     /// Menus of some apps come as a window with nothing in it for the reader of the screen. Their words are read from the picture.
-    private func drawnMenu(_ wanted: String, of pid: Int) async -> String {
+    private func drawnMenu(_ wanted: String, of pid: Int) async -> ToolOutcome {
         let unread = "The menu is open and find cannot read it. Use look, and then mouse on the item."
         func dismiss() async { _ = await cua.call("press_key", ["pid": pid, "key": "escape", "session": CuaDriver.session]) }
         let reply = await cua.call("list_windows", ["pid": pid, "session": CuaDriver.session])
         let scale = NSScreen.screens.first?.backingScaleFactor ?? 2
         guard let menu = (reply["windows"] as? [[String: Any]])?.first(where: { ($0["layer"] as? NSNumber)?.intValue ?? 0 > 0 }), let frame = Self.rect(menu["bounds"]),
-              let seen = await screenPicture(), Self.isOnMainScreen(CGPoint(x: frame.midX, y: frame.midY)) else { return unread }
+              let seen = await screenPicture(), Self.isOnMainScreen(CGPoint(x: frame.midX, y: frame.midY)) else { return ToolOutcome(text: unread) }
         let ratio = scale / seen.scale
         let area = CGRect(x: frame.minX * ratio, y: frame.minY * ratio, width: frame.width * ratio, height: frame.height * ratio)
         let items = await Self.words(on: seen.data).filter { area.contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) }
-        guard !items.isEmpty else { return unread }
+        guard !items.isEmpty else { return ToolOutcome(text: unread) }
         let names = items.map(\.text).joined(separator: ", "), folded = AppIndex.fold(wanted)
-        guard !wanted.isEmpty else { await dismiss(); return "This menu has: \(names). It is closed again; call context_menu with one of these." }
+        guard !wanted.isEmpty else { await dismiss(); return ToolOutcome(text: "This menu has: \(names). It is closed again; call context_menu with one of these.") }
         let found = items.filter { AppIndex.fold($0.text) == folded }, near = items.filter { AppIndex.fold($0.text).contains(folded) }
         guard let item = found.count == 1 ? found[0] : found.isEmpty && near.count == 1 ? near[0] : nil else {
             await dismiss()
-            return "There is no “\(wanted)” to choose in that menu. It has: \(names)."
+            return ToolOutcome(text: "There is no “\(wanted)” to choose in that menu. It has: \(names).")
         }
-        guard !SafetyGate.isRisky(label: item.text) || SafetyGate.asks(request, for: item.text) else {
+        guard !SafetyGate.isRisky(label: item.text) || isAsked(item.text) else {
             await dismiss()
-            return "Blocked: “\(item.text)” was not asked for."
+            return ToolOutcome(text: "Blocked: “\(item.text)” was not asked for.")
         }
+        let before = ClipboardCheck.changeCount
         let chosen = await act("click", ["scope": "desktop", "x": item.box.midX * seen.scale, "y": item.box.midY * seen.scale, "session": pointerSession])
-        if let failure = chosen.failureText { return "Could not choose “\(item.text)”: \(failure.prefix(200))." }
-        return "Chose “\(item.text)”."
+        if let failure = chosen.failureText { return ToolOutcome(text: "Could not choose “\(item.text)”: \(failure.prefix(200)).") }
+        return await chosenProof(item.text, before: before, ordered: isOrdered)
     }
 
     // MARK: - A place on the picture
@@ -261,7 +294,7 @@ extension Toolbox {
         guard ["move", "click", "double_click", "right_click", "drag"].contains(action) else { return "Give move, click, double_click, right_click or drag." }
         guard action == "move" || !what.isEmpty else { return "Give what is there." }
         guard args["row"] == nil || args["x"] == nil else { return "Give a row or a place on the picture, not both." }
-        if action == "drag", !SafetyGate.asksToDrag(request) { return "Blocked: the user did not ask to drag anything." }
+        if action == "drag", !SafetyGate.asksToDrag(request), behind.map(SafetyGate.asksToDrag) != true { return "Blocked: the user did not ask to drag anything." }
         var args = args
         if let (point, seen) = spot(args["x"]?.intValue, args["y"]?.intValue) {
             let words = await Self.words(on: seen.data)
@@ -270,7 +303,7 @@ extension Toolbox {
             // Weighed by what is written there too, and not only by what the model calls it.
             let end = spot(args["to_x"]?.intValue, args["to_y"]?.intValue)?.point
             for place in [better, end].compactMap({ $0 }) where action != "move" {
-                if let there = words.first(where: { $0.box.insetBy(dx: -8, dy: -6).contains(place) })?.text, there.count < 60, SafetyGate.isRisky(label: there), !SafetyGate.asks(request, for: there) {
+                if let there = words.first(where: { $0.box.insetBy(dx: -8, dy: -6).contains(place) })?.text, there.count < 60, SafetyGate.isRisky(label: there), !isAsked(there) {
                     return "Blocked: “\(there)” is written there, and the user did not ask for it."
                 }
             }
@@ -285,7 +318,7 @@ extension Toolbox {
         if action != "move" {
             // What a dialog asks counts as much as its OK, and it may have opened after the last reading.
             let dialog = args["row"] == nil ? await { _ = await read(); return gateContext.dialogText }() : gateContext.dialogText
-            if SafetyGate.isRisky(label: dialog), !SafetyGate.backsOut(what), !SafetyGate.asks(request, for: dialog) { return "Blocked: a dialog asks “\(dialog.prefix(120))”, and the user did not order that." }
+            if SafetyGate.isRisky(label: dialog), !SafetyGate.backsOut(what), !isAsked(dialog) { return "Blocked: a dialog asks “\(dialog.prefix(120))”, and the user did not order that." }
         }
         guard let place = await place(args, row) else { return "Give a row from find, or a place on a picture taken with look in the last minute." }
         // The picture took the model a while. What is under the pointer now must be what it saw.
@@ -354,7 +387,9 @@ extension Toolbox {
 
     /// What a brain is shown: the screen where the window it works in is.
     func seeScreen() async -> Glance? {
-        if let current = await ensureWindow(), let id = current.windowID, let frame = await frame(of: current.pid, id), !Self.isOnMainScreen(CGPoint(x: frame.midX, y: frame.midY)),
+        // On another screen, in another space or behind other apps, the main screen would show somebody else's window.
+        if let current = await ensureWindow(), let id = current.windowID, let frame = await frame(of: current.pid, id),
+           !Self.isOnMainScreen(CGPoint(x: frame.midX, y: frame.midY)) || NSWorkspace.shared.frontmostApplication?.processIdentifier != pid_t(current.pid),
            let shown = await screenPicture(of: (current.pid, id)) { return shown }
         return await screenPicture()
     }

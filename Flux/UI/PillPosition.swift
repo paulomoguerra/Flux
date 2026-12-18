@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// Save the top left relative to the display. Opening the keyboard should not move the grip.
@@ -49,7 +50,9 @@ enum PillVisibility: Equatable {
     case lingering
 
     static func decide(session: Bool, busy: Bool, persistent: Bool, showHUD: Bool, consoleInFront: Bool,
-                       concealed: Bool, freshReply: Bool, notice: Bool = false) -> Self {
+                       concealed: Bool, freshReply: Bool, notice: Bool = false, teaching: Bool = false) -> Self {
+        // A teaching observes the screen, so its indicator shows whatever the main window or the settings say, and cannot be concealed.
+        if teaching { return .shown }
         if session { return .shown }
         guard showHUD else { return .hidden }
         if notice, !concealed { return .shown }
@@ -143,9 +146,26 @@ final class SessionPillController: NSObject {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        if !Paths.isUnderTest { observeTeaching() }
+    }
+
+    /// The indicator follows Flux's teaching on its own: a teaching that starts shows it, and one that ends removes it.
+    private func observeTeaching() {
+        guard !Paths.isUnderTest else { return }
+        withObservationTracking {
+            _ = conductor.automations.isTeaching
+            _ = conductor.automations.teachingStepCount
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.update()
+                self?.observeTeaching()
+            }
+        }
     }
 
     func update() {
+        // Under XCTest the pill never touches the app's state: its teaching indicator reads the automations, which would open the real vault.
+        guard !Paths.isUnderTest else { return }
         #if DEBUG
         if Toolbox.hidesItself { return }
         #endif
@@ -164,7 +184,7 @@ final class SessionPillController: NSObject {
         let visibility = PillVisibility.decide(
             session: session, busy: busy, persistent: keeps, showHUD: conductor.settings.showHUD,
             consoleInFront: NSApp.isActive && Self.console?.isKeyWindow == true,
-            concealed: concealed, freshReply: freshReply, notice: notice != nil)
+            concealed: concealed, freshReply: freshReply, notice: notice != nil, teaching: conductor.automations.isTeaching)
         if visibility == .lingering {
             if dismissal == nil {
                 dismissal = Task { [weak self] in

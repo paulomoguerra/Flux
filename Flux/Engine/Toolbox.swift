@@ -13,6 +13,14 @@ struct ToolOutcome {
     var addition: String?
     /// Something they asked meanwhile, ready to be read by the brain at work.
     var aside: String?
+    /// What a check made after the act found, when it found less than the driver's answer said. Lowers a success only.
+    var check: ActionLedger.Result?
+    /// How far the step is known to have reached the Mac: accepted only, or seen afterwards.
+    var level: ProofLevel?
+    /// The goal a proof of this step is about. A verified proof settles earlier doubts about the goal; an unconfirmed step waits for one.
+    var proofGoal: String?
+    /// The step was not tried, because the window it would act on is not the one read. The window must be read again first.
+    var needsReading = false
 }
 
 struct ToolParam {
@@ -79,7 +87,18 @@ final class Toolbox {
                 menuTitles = []
                 writtenMenuNames = [:]
             }
+            // A fresh target drops what was seen of the old one; its last reading stays only as a hint for switching back.
+            if oldValue?.pid != target?.pid, let target {
+                awareness.setTarget(pid: target.pid, app: target.appName, isPrivate: Self.isPrivate(target, title: ""))
+            } else if oldValue?.pid != target?.pid {
+                awareness.setTarget(pid: nil, app: "", isPrivate: false)
+            }
         }
+    }
+
+    /// The private test for the app, before its window is read: chats, mail, passwords and the like. A window's title can make it private too.
+    private static func isPrivate(_ target: Target, title: String) -> Bool {
+        target.isWhatsApp || SafetyGate.isPrivate(app: target.appName, title: title) || ChatContext.assistantBundle(target.bundleID)
     }
 
     private func clearSnapshot() {
@@ -103,8 +122,14 @@ final class Toolbox {
     private(set) var request = ""
 
     /// A new order from the user, even in the same words. `continuing` is for a sentence whose first part already ran.
-    func startTask(_ text: String, continuing: Bool = false) {
+    /// What the request leans on: "compartilha o relatório", behind "não, era o contrato".
+    private(set) var behind: String?
+    /// Whether the user asked for something with this name, in this request or in the one it puts right.
+    func isAsked(_ label: String) -> Bool { ([request, behind].compactMap { $0 } + additions).contains { SafetyGate.asks($0, for: label) } }
+
+    func startTask(_ text: String, continuing: Bool = false, behind: String? = nil) {
         request = text
+        self.behind = behind
         Drawing.shared.touched = nil
         web = WebTrail()
         addedAt = nil
@@ -192,7 +217,7 @@ final class Toolbox {
     /// Whether the user asked for this, in the order or in what was added to it. Words added later can also take it back.
     private func wasOrdered(_ name: String, _ args: [String: JSONValue], _ context: GateContext) -> Bool {
         !additions.contains(where: Addition.takesBack)
-            && ([request] + additions).contains { SafetyGate.ordered($0, tool: name, args: args, context: context) }
+            && ([request, behind].compactMap { $0 } + additions).contains { SafetyGate.ordered($0, tool: name, args: args, context: context) }
     }
 
     var undo = UndoLog()
@@ -201,6 +226,79 @@ final class Toolbox {
     func remember(_ change: UndoLog.Change) { if !isUndoing { undo.record(change) } }
 
     private var ledger = ActionLedger()
+    /// The job's window as the live switch has seen it. In memory only, and empty while the switch is off. See WorkspaceAwareness.
+    private var awareness = WorkspaceAwareness()
+    /// Hears app switches while the live switch is on. Nil otherwise, so nothing is observed while it is off.
+    private var switchWatch: WorkspaceWatch?
+    private var liveOn = false
+    private var liveObserver: NSObjectProtocol?
+    /// The window the job acts in as the model was last shown it: set by a find or an open, never by a read Flux makes on its own.
+    private var modelStamp: TargetStamp?
+    /// The window as Flux last read it, its own reads included. An ordered step, the user's own words, is checked against this.
+    private var anchorStamp: TargetStamp?
+    /// Set when a model's window or page could not be verified. The model must find again before its next window step.
+    private var identityLost = false
+    /// The stamp the job had when the user took over. A find must show that same window again before the takeover ends.
+    private var takeoverBaseline: TargetStamp?
+
+    init() {
+        liveObserver = NotificationCenter.default.addObserver(forName: LiveAwareness.changed, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reconcileLiveAwareness() }
+        }
+        reconcileLiveAwareness()
+    }
+
+    /// Starts or stops the switch watch to match the setting. Turning it off drops everything that was seen.
+    private func reconcileLiveAwareness() {
+        let on = LiveAwareness.enabled
+        guard on != liveOn else { return }
+        liveOn = on
+        if on {
+            let watch = WorkspaceWatch { [weak self] pid, bundle, _, at in self?.frontChanged(pid: pid, bundle: bundle, at: at) }
+            switchWatch = watch
+            watch.start()
+            awareness.setTarget(pid: target?.pid, app: target?.appName ?? "", isPrivate: target.map { Self.isPrivate($0, title: "") } ?? false)
+        } else {
+            switchWatch?.stop()
+            switchWatch = nil
+            awareness.reset()
+        }
+    }
+
+    /// The app in front changed while the switch is on. A switch while a brain's job is running, after the job has acted, is a takeover,
+    /// and the ledger is told. Switches between requests are not: the next request starts a clean ledger anyway.
+    private func frontChanged(pid: Int, bundle: String?, at: Date) {
+        guard liveOn, awareness.frontChanged(pid: pid, bundle: bundle, at: at, jobRunning: ledger.acted && takesAdditions) else { return }
+        if !ledger.isTakenOver { takeoverBaseline = modelStamp }
+        ledger.noteTakeover()
+    }
+
+    /// Gives the live switch what was seen of the job's window. A private app keeps no labels, titles or values: only its name is known.
+    private func observeLive(_ seen: Screen, windowID: Int?, focused: [Int] = []) {
+        guard liveOn, let target, target.pid == awareness.targetPID else { return }
+        let hidden = Self.isPrivate(target, title: seen.title) || seen.chatName != nil
+        let fields = seen.controls.filter { $0.isField && $0.role != "SecureTextField" && !$0.label.isEmpty }
+        let marked = Set(seen.selected + focused).sorted()
+        awareness.read(.init(
+            pid: target.pid, windowID: windowID, title: seen.title, isPrivate: hidden,
+            selection: hidden ? [] : marked.compactMap { row in seen.controls.first { $0.row == row }?.label }.filter { !$0.isEmpty },
+            fields: hidden ? [:] : Dictionary(fields.map { ($0.label, $0.value) }, uniquingKeysWith: { _, last in last }),
+            dialogOpen: rows.values.contains { ["Sheet", "Dialog", "SystemDialog"].contains($0.role) }
+        ), at: .now)
+    }
+
+    /// The rows the window marks as focused: where typing goes. The driver sets the flag on the element.
+    private static func focusedRows(_ reply: [String: Any]) -> [Int] {
+        (reply["elements"] as? [[String: Any]] ?? []).compactMap { element in
+            element["focused"] as? Bool == true ? (element["element_index"] as? NSNumber)?.intValue : nil
+        }
+    }
+
+    /// What the live switch adds to what a request is told about the window: focus, changes, a dialog, and any read that went stale. Nil while it is off.
+    private func liveLine(for target: Target) -> String? {
+        guard liveOn, awareness.targetPID == target.pid else { return nil }
+        return awareness.summary(now: .now)
+    }
     /// Whether this turn holds an action that failed or whose result is unknown, with nothing after it that made up for it.
     /// To be checked before a model's "done" is passed on.
     var unconfirmedAction: Bool { ledger.unconfirmed }
@@ -235,7 +333,24 @@ final class Toolbox {
     }
     /// Terra may select a semantic match even if it shares no words with the request.
     /// The fresh-row check and the safety gate still apply.
-    var modelDecides = false
+    var modelDecides = false {
+        didSet { if modelDecides, !oldValue { offerAnchor() } }
+    }
+
+    /// The last reading Flux made is the one a model is now offered. Its identity is what the model's window steps are checked against.
+    /// When that reading could not be verified nothing is offered, so the model's steps are refused until a window is read.
+    private func offerAnchor() {
+        modelStamp = anchorStamp
+        if anchorStamp != nil { identityLost = false }
+    }
+
+    /// Offers a reading that was just made for the model, such as a picture of the window: the window it came from is the one its steps check.
+    func offerReading() async {
+        guard let target, let now = await identityNow(pid: target.pid, windowID: target.windowID) else { return }
+        anchorStamp = now
+        modelStamp = now
+        identityLost = false
+    }
     /// Whether the window is still as it was when its rows were numbered. A brain that works by numbers would otherwise press whatever
     /// has taken that number since.
     private var rowsAreFresh = false
@@ -249,6 +364,9 @@ final class Toolbox {
         var ok: Bool
         /// Pressing, typing, keys and menus change something; find and look only read.
         var acts: Bool
+        var why: String? = nil
+        /// Told in the journal and to the next request, and not a step that a routine can repeat.
+        var isExtra = false
     }
 
     /// Notes and recipes for an app, shown to the brain when it opens that app.
@@ -259,6 +377,10 @@ final class Toolbox {
     var onAction: (String) -> Void = { _ in }
     /// A brain at work has something to tell the user.
     var onSay: (String) -> Void = { _ in }
+    /// What only the conductor can do, for a brain that asks for it.
+    var onWatch: (WatchRequest) async -> String = { _ in "Could not watch." }
+    var onUndo: () async -> String = { "There is nothing to undo." }
+    var onOwnWindow: (String) -> String = { _ in "Could not reach it." }
     /// An app was just brought forward; macOS announces it a little later.
     var onOpen: (NSRunningApplication) -> Void = { _ in }
 
@@ -341,6 +463,11 @@ final class Toolbox {
         }
     }
 
+    /// Any other tool, by its name and what was pressed or chosen with it. Never what was written: not a note, an e-mail or an event.
+    nonisolated static func summary(_ name: String, _ args: [String: JSONValue]) -> String {
+        ([name] + ["action", "tool", "until", "item", "what", "agent"].compactMap { key in args[key]?.stringValue.flatMap { $0.isEmpty ? nil : "“\($0.prefix(60))”" } }).joined(separator: " ")
+    }
+
     /// Called at the start of a turn with the app the user was last working in.
     func aim(at app: NSRunningApplication?) {
         #if DEBUG
@@ -370,6 +497,42 @@ final class Toolbox {
     }
 
     var lastRead: Screen? { screen }
+
+    /// The window in front in a few words: its name and those of its controls. Of conversations, mail and passwords only the name of the app.
+    var view: String? {
+        guard let target, let screen, screenTarget?.pid == target.pid else { return nil }
+        let title = screen.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if Self.onlyByName(target, screen) {
+            return "The window in front is of \(target.appName)."
+        }
+        let names = screen.offered(for: request, limit: 36).filter { !$0.isNamedInside && !$0.label.isEmpty && $0.label.count < 60 }.map(\.label)
+        var counts: [String: Int] = [:], order: [String] = []
+        for name in names { if counts[name] == nil { order.append(name) }; counts[name, default: 0] += 1 }
+        let listed = order.map { counts[$0]! > 1 ? "\($0) (×\(counts[$0]!))" : $0 }.joined(separator: ", ")
+        return "The window in front is of \(target.appName)\(title.isEmpty || title == target.appName ? "" : ", “\(title.prefix(90))”").\(listed.isEmpty ? "" : " Some of what it has: \(listed).") Use find for all of it.\(liveLine(for: target).map { " " + $0 } ?? "")"
+    }
+
+    /// Conversations, mail, passwords and assistants: of these a brain is told only the name of the app, until it asks for more.
+    private static func onlyByName(_ target: Target, _ screen: Screen) -> Bool {
+        target.isWhatsApp || SafetyGate.isPrivate(app: target.appName, title: screen.title.trimmingCharacters(in: .whitespacesAndNewlines))
+            || screen.chatName != nil || ChatContext.assistantBundle(target.bundleID)
+    }
+
+    /// The window in front as find lists it, read for a brain about to decide an order. With the rows in hand it can press one in the
+    /// same answer, instead of asking for them first and waiting for a second answer. Nil where `view` gives only the app's name.
+    func listingForDecision() async -> String? {
+        guard modelDecides, let target, let screen, screenTarget?.pid == target.pid, !Self.onlyByName(target, screen) else { return nil }
+        let outcome = await execute("find", [:])
+        guard !outcome.needsReading, outcome.text.hasPrefix("Window "), self.target == target,
+              !SafetyGate.isPrivate(app: target.appName, title: windowTitle) else { return nil }
+        rowsOffered = true
+        return outcome.text
+    }
+
+    /// Whether this turn's brain was given numbered rows, so a bare number it decides to click is a row and not a label such as "2".
+    var rowsOffered = false
+
+    func label(ofRow row: Int) -> String? { rows[row]?.label }
 
     /// Looks for a sheet, alert or panel in the current app. Only asked before a bare Return or Space.
     private func dialogIsOpen() async -> Bool {
@@ -444,6 +607,11 @@ final class Toolbox {
             if let action, turn == ledger.turn {
                 let judged = ActionLedger.judge(result, note.value, action: ordered ? nil : action)
                 ledger.record(action, judged, ordered: ordered)
+                // A proof of a goal settles earlier doubts about it; an unconfirmed step waits for a later proof of the same goal.
+                if let goal = result.proofGoal {
+                    if judged == .done { ledger.settle(goal: goal) }
+                    if judged == .uncertain { ledger.tag(action, goal: goal) }
+                }
                 uncertain = judged == .uncertain
                 if [.done, .uncertain].contains(judged), [.control, .commit].contains(action.kind), name != "menu", let what = pressed(name, args, control) { remember(action.kind == .commit ? .final(what, pid: pid ?? 0) : .pressed(what)) }
                 if uncertain, !ordered, action.guarded, !Task.isCancelled, !Self.isFailure(result.text) {
@@ -451,13 +619,32 @@ final class Toolbox {
                 }
             }
         }
+        // An ordered step that went through is the user's own order, so the window it left is the one Flux anchors on next.
+        if ordered, !result.needsReading, !Self.isFailure(result.text), exposure(name, args, ordered: true) == .checked, let target {
+            anchorStamp = await identityNow(pid: target.pid, windowID: target.windowID) ?? anchorStamp
+        }
+        if action != nil { awareness.acted() }
+        // A find of the window the job read before a takeover ends the takeover, and only when that window is still the same one.
+        // Any other read, such as a look or a read for another target, leaves it in place.
+        if !ordered, name == "find", turn == ledger.turn, !Self.isFailure(result.text), ledger.isTakenOver, let now = modelStamp,
+           TargetGuard.clearsTakeover(baseline: takeoverBaseline, now: now) {
+            ledger.noteFreshRead()
+            takeoverBaseline = nil
+        }
+        // A reading that keeps coming back the same, with nothing done between, is said so.
+        if !ordered, name == "find" || name == "look", turn == ledger.turn, !Self.isFailure(result.text) {
+            if ledger.noteRead(result.text) >= 3 { result.text += "\n" + ActionLedger.sameReading }
+        }
         let failed = Self.isFailure(result.text)
         #if DEBUG
         if Self.onlyApp != nil, Self.reach.contains(where: { $0.name == name }) || name == "look" { print("REACH \(name) → \(result.text.prefix(300))") }
         #endif
         Trace.mark("\(name) → \(result.text.prefix(120))")
+        if step == nil, ledger.turn == turn, !Task.isCancelled, name != "say" {
+            onStep(Step(app: target?.appName, text: Self.summary(name, args), ok: !failed && !uncertain && !result.declined, acts: false, why: failed || uncertain ? result.text : nil, isExtra: true))
+        }
         if let step, ledger.turn == turn, !Task.isCancelled {
-            onStep(Step(app: target?.appName, text: step.text, ok: !failed && !uncertain && !result.declined, acts: step.acts))
+            onStep(Step(app: target?.appName, text: step.text, ok: !failed && !uncertain && !result.declined, acts: step.acts, why: failed || uncertain ? result.text : nil))
         }
         Diagnostics.record(.tool, Task.isCancelled ? .cancelled : result.declined ? .rejected : uncertain ? .uncertain : failed ? .failed : .ok,
                            operation: name, code: failed ? Diagnostics.reason(result.text) : "none", since: start)
@@ -508,6 +695,8 @@ final class Toolbox {
            aimed.map({ TreeParser.fields.contains($0.info.role) }) != true {
             return ToolOutcome(text: "Could not type: the requested field is no longer available.")
         }
+        // Before a step acts on the window or page in front, the window must still be the one that was read. Reads are never checked.
+        if let refusal = await targetRefusal(name, args, ordered: ordered) { return refusal }
         if !ordered {
             // Controls of the Mac start only from the user's own words, never from a brain.
             guard name != "system" else { return ToolOutcome(text: "There is no tool called system.") }
@@ -617,12 +806,33 @@ final class Toolbox {
            let outcome = held(name, args.sorted { $0.key > $1.key }.compactMap(\.value.stringValue).joined(separator: " ")) { return outcome }
         #endif
         if let outcome = await runDirect(name, args) { return outcome }
+        if name == "mouse", (args["action"]?.stringValue ?? "click") == "click", let label = args["what"]?.stringValue, let kind = CopyClassifier.kind(of: label) {
+            let before = ClipboardCheck.changeCount
+            if let outcome = await runReach(name, args, aimed: args["row"]?.intValue.flatMap { rows[$0] }) {
+                guard !Self.isFailure(outcome.text) else { return outcome }
+                return await copyProof(kind, label: label, reply: outcome.text, before: before, ordered: isOrdered)
+            }
+        }
         if let outcome = await runReach(name, args, aimed: args["row"]?.intValue.flatMap { rows[$0] }) { return outcome }
         switch name {
-        case "open_app": return .init(text: await openApp(args["name"]?.stringValue ?? ""))
+        case "open_app": return await openApp(args["name"]?.stringValue ?? "")
         case "find": return .init(text: await find(args["text"]?.stringValue ?? ""))
-        case "press": return .init(text: await press(aimed))
-        case "double_click": return .init(text: await press(aimed, with: "double_click", done: "Double-clicked"))
+        case "press":
+            // A press on a control that copies is looked for on the clipboard, so a copy is said only when it is seen.
+            let label = aimed?.info.label ?? ""
+            if NumberedNavigation.label(of: label) != nil { return await pressNumbered(aimed) }
+            guard let kind = CopyClassifier.kind(of: label) else { return .init(text: await press(aimed)) }
+            let before = ClipboardCheck.changeCount
+            let text = await press(aimed)
+            guard text.hasPrefix("Pressed") else { return .init(text: text) }
+            return await copyProof(kind, label: label, reply: text, before: before, ordered: isOrdered)
+        case "double_click":
+            let label = aimed?.info.label ?? ""
+            guard let kind = CopyClassifier.kind(of: label) else { return .init(text: await press(aimed, with: "double_click", done: "Double-clicked")) }
+            let before = ClipboardCheck.changeCount
+            let text = await press(aimed, with: "double_click", done: "Double-clicked")
+            guard text.hasPrefix("Double-clicked") else { return .init(text: text) }
+            return await copyProof(kind, label: label, reply: text, before: before, ordered: isOrdered)
         case "right_click": return .init(text: await press(aimed, with: "right_click", done: "Opened the menu of"))
         case "scroll":
             let direction = args["direction"]?.stringValue ?? "down"
@@ -655,14 +865,26 @@ final class Toolbox {
                     return .init(text: "Blocked: this field may hold a draft of the user's. Write without replace, or ask.")
                 }
             }
+            // A write that goes over a value the field was listed with goes only into the field as it is now, and only while it holds it.
+            var into = aimed
+            if replace, let field, !field.value.isEmpty {
+                switch await reacquire(field) {
+                case .found(let fresh): into = fresh
+                case .refused(let reason): return ToolOutcome(text: reason, needsReading: true)
+                }
+            }
             let before = field?.value
             // A web page puts the caret at the start of a field that already has something, and the new text came out before the old.
             // The address bar is the browser's own, and there the new address takes the place of the old one by itself.
             if !replace, aimed != nil, let current = target, SafetyGate.isBrowser(current.appName), let field, !field.value.isEmpty, !["TextArea", "SecureTextField"].contains(field.role),
                !AppIndex.fold(field.label).contains(/endereco|address|barra de pesquisa|search or type/) {
+                switch await reacquire(field) {
+                case .found(let fresh): into = fresh
+                case .refused(let reason): return ToolOutcome(text: reason, needsReading: true)
+                }
                 (text, replace) = (field.value + (field.value.hasSuffix(" ") ? "" : " ") + text, true)
             }
-            let result = await typeText(text, into: aimed, replace: replace)
+            let result = await typeText(text, into: into, replace: replace)
             // What landed is what counts, also when it was stopped halfway.
             if let landed, let current = target, let window = current.windowID {
                 remember(.text(window: .init(pid: current.pid, id: window, app: current.appName, title: windowTitle), field: aimed?.info,
@@ -671,9 +893,13 @@ final class Toolbox {
             return .init(text: result)
         case "press_keys":
             if args["row"]?.intValue != nil, aimed == nil { return .init(text: "That row is no longer available.") }
-            return .init(text: await pressKeys(args["keys"]?.stringValue ?? "", into: aimed))
-        case "menu": return .init(text: await menu(args["path"]?.stringValue ?? ""))
-        case "open_url": return .init(text: openURL(args["url"]?.stringValue ?? ""))
+            let keys = args["keys"]?.stringValue ?? ""
+            let combo = SafetyGate.parseKeys(keys)
+            // A copy counts only when the clipboard is seen to change, in ordered steps too: those look once, without waiting.
+            guard combo.modifiers == ["cmd"], combo.key == "c" else { return .init(text: await pressKeys(keys, into: aimed)) }
+            return await copied(keys, into: aimed)
+        case "menu": return await menu(args["path"]?.stringValue ?? "")
+        case "open_url": return await openURL(args["url"]?.stringValue ?? "", ordered: isOrdered)
         case "look": return await look()
         case "say":
             let words = (args["text"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -683,7 +909,10 @@ final class Toolbox {
             handed = []
             onSay(String(words.prefix(400)))
             return .init(text: "Shown. Keep working.")
-        case "quit_app": return .init(text: quitApp(args["name"]?.stringValue ?? ""))
+        case "quit_app":
+            let (text, pid) = quitApp(args["name"]?.stringValue ?? "")
+            guard !isOrdered, text.hasPrefix("Asked"), let pid else { return .init(text: text) }
+            return await quitChecked(text, pid: pid)
         case "set_volume": return .init(text: await setVolume(args["level"]?.stringValue ?? ""))
         case "system":
             let what = args["what"]?.stringValue ?? "", how = args["how"]?.stringValue ?? ""
@@ -705,36 +934,44 @@ final class Toolbox {
 
     // MARK: - Tools
 
-    private func openApp(_ name: String) async -> String {
+    private func openApp(_ name: String) async -> ToolOutcome {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return "Give the app name." }
+        guard !name.isEmpty else { return ToolOutcome(text: "Give the app name.") }
         onAction("open \(name)")
         let running = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier)), front = NSWorkspace.shared.frontmostApplication
+        // Flux is about to bring an app forward itself: its switch is not the user's, whichever app it turns out to be.
+        awareness.expectRaise(pid: nil, bundle: nil, at: .now)
 
         var reply = await cua.call("launch_app", ["name": name, "session": CuaDriver.session])
         if reply["pid"] == nil, let match = await installedApp(matching: name) {
             reply = await cua.call("launch_app", ["bundle_id": match, "session": CuaDriver.session])
         }
         guard let pid = (reply["pid"] as? NSNumber)?.intValue else {
-            return "Could not open \(name): \(reply.failureText ?? "no app with that name")."
+            return ToolOutcome(text: "Could not open \(name): \(reply.failureText ?? "no app with that name").")
         }
         // Flux never operates its own window: typing into its command field would let a model give itself orders.
         guard pid_t(pid) != ProcessInfo.processInfo.processIdentifier else {
-            return "Could not open \(name): that is Flux itself, which you cannot operate."
+            return ToolOutcome(text: "Could not open \(name): that is Flux itself, which you cannot operate.")
         }
         // The name macOS shows (localized), so one app never ends up with two skill files.
         let appName = NSRunningApplication(processIdentifier: pid_t(pid))?.localizedName ?? (reply["name"] as? String) ?? name
         noteOpening(pid: pid_t(pid), name: appName, running: running, front: front)
+        // The launch was accepted. It is reached when a window of the app is found, and in front when it is brought there.
         let window = await mainWindow(pid: pid, waitSeconds: 3)
         target = Target(pid: pid, windowID: window?.id, appName: appName, bundleID: reply["bundle_id"] as? String)
         snapshotID = nil
         rows = [:]
         _ = await cua.call("bring_to_front", ["pid": pid, "session": CuaDriver.session])
-        let notes = hints(appName).map { "\n\($0)" } ?? ""
+        let inFront = window == nil ? nil : await isFrontmost(pid: pid, ordered: isOrdered)
         if let window {
-            return "Opened \(appName). Its window is \"\(window.title)\".\(notes)"
+            let stamp = TargetStamp(pid: pid, windowID: window.id, title: window.title)
+            modelStamp = stamp
+            anchorStamp = stamp
+            identityLost = false
         }
-        return "Opened \(appName). It has no window yet.\(notes)"
+        let opened = OpenReply.make(name: appName, window: window.map { $0.title.isEmpty ? appName : $0.title }, inFront: inFront)
+        let notes = hints(appName).map { "\n\($0)" } ?? ""
+        return ToolOutcome(text: opened.text + notes, check: opened.uncertain ? .uncertain : nil, level: opened.level)
     }
 
     func noteOpening(pid: pid_t, name: String, running: Set<pid_t>, front: NSRunningApplication?) {
@@ -903,6 +1140,18 @@ final class Toolbox {
         windowTitle = title
         windowTexts = parsed.texts
         if let target { listed = (target, title, parsed.rows) }
+        let identity = await identityNow(pid: current.pid, windowID: (args["window_id"] as? Int) ?? windowID)
+        modelStamp = identity
+        anchorStamp = identity
+        identityLost = false
+        notePageAddress(reply, stamp: identity)
+        if liveOn, let target {
+            let selected = (reply["elements"] as? [[String: Any]] ?? []).compactMap { element in
+                element["selected"] as? Bool == true ? (element["element_index"] as? NSNumber)?.intValue : nil
+            }
+            observeLive(Screen(app: target.appName, title: title, controls: parsed.controls, selected: selected),
+                         windowID: (args["window_id"] as? Int) ?? windowID, focused: Self.focusedRows(reply))
+        }
         if parsed.lines.isEmpty {
             return query.isEmpty
                 ? "The window \"\(title)\" of \(current.appName) shows no readable controls. Try look."
@@ -1320,7 +1569,7 @@ final class Toolbox {
     }
     /// Whether the step under way comes from Flux's own flows.
     @TaskLocal private static var isOrdered = false
-    private var isOrdered: Bool { Self.isOrdered }
+    var isOrdered: Bool { Self.isOrdered }
     private var prefetching: Task<Void, Never>?
 
     /// Starts reading the window in front while the user is still talking, so the controls are at hand when the words end.
@@ -1398,6 +1647,10 @@ final class Toolbox {
         screen = seen
         screenTarget = target
         screenAt = Date()
+        let stamp = await identityNow(pid: current.pid, windowID: target?.windowID ?? windowID)
+        anchorStamp = stamp
+        notePageAddress(reply, stamp: stamp)
+        observeLive(seen, windowID: windowID, focused: Self.focusedRows(reply))
         return seen
     }
 
@@ -1412,31 +1665,42 @@ final class Toolbox {
     func row(role: String, named name: String) -> Int? { rows.first { $0.value.role == role && $0.value.label == name }?.key }
 
     /// Runs a menu item given the names each level may have, one language after the other. The names in the same place belong together,
-    /// and when an item is called something else the driver's answer lists what is there.
-    func runMenu(_ path: [[String]]) async -> (problem: String?, item: String) {
-        guard let current = await ensureWindow(), let windowID = current.windowID, path.count > 1 else { return ("There is no app to run a menu in.", "") }
+    /// and when an item is called something else the driver's answer lists what is there. A copying item is looked for on the clipboard:
+    /// its proof comes back as the third value, and a copy that did not happen is then also the problem.
+    func runMenu(_ path: [[String]], ordered: Bool = false) async -> (problem: String?, item: String, copy: ToolOutcome?) {
+        if ordered, let refusal = await targetRefusal("menu", [:], ordered: true) { return (refusal.text, "", nil) }
+        guard let current = await ensureWindow(), let windowID = current.windowID, path.count > 1 else { return ("There is no app to run a menu in.", "", nil) }
         if menuTitles.isEmpty { _ = await read() }
         guard let language = path[0].firstIndex(where: { name in menuTitles.contains { SkillStep.fits($0, name) } }),
-              let top = menuTitles.first(where: { SkillStep.fits($0, path[0][language]) }) else { return ("There is no menu called \(path[0][0]).", "") }
+              let top = menuTitles.first(where: { SkillStep.fits($0, path[0][language]) }) else { return ("There is no menu called \(path[0][0]).", "", nil) }
         var names = [top] + path.dropFirst().map { $0[min(language, $0.count - 1)] }
         onAction("menu \(names.joined(separator: " › "))")
         for attempt in 0..<2 {
+            // Taken just before the item is chosen, so a copy is seen against what the clipboard held then.
+            let before = ClipboardCheck.changeCount
             let reply = await act("invoke_menu", ["pid": current.pid, "window_id": windowID, "path": names.map { writtenMenuNames[$0] ?? $0 }, "session": CuaDriver.session])
             guard let failure = reply.failureText else {
                 remember(.pressed("“\(names.last!)”"))
                 target?.windowID = nil
                 screenAt = .distantPast
-                return (nil, names.last!)
+                return await menuDone(names.last!, before: before, ordered: ordered)
             }
             guard attempt == 0, !reply.mayHaveHappened, let list = failure.range(of: "Items there: "),
-                  let missing = failure.firstMatch(of: /segment (\d+)/).flatMap({ Int($0.1) }), names.indices.contains(missing), path.indices.contains(missing) else { return (failure, "") }
+                  let missing = failure.firstMatch(of: /segment (\d+)/).flatMap({ Int($0.1) }), names.indices.contains(missing), path.indices.contains(missing) else { return (failure, "", nil) }
             let there = failure[list.upperBound...].matches(of: /"((?:[^"\\]|\\.)*)"/).map { String($0.1) }
-            guard let written = there.first(where: { item in path[missing].contains { SkillStep.fits(TreeParser.visible(item), $0) } }) else { return (failure, "") }
+            guard let written = there.first(where: { item in path[missing].contains { SkillStep.fits(TreeParser.visible(item), $0) } }) else { return (failure, "", nil) }
             let name = TreeParser.visible(written)
             writtenMenuNames[name] = written
             names[missing] = name
         }
-        return ("The menu did not run.", "")
+        return ("The menu did not run.", "", nil)
+    }
+
+    /// The end of a menu run. A copying item is looked for on the clipboard, and a copy that did not happen is the problem.
+    private func menuDone(_ item: String, before: Int, ordered: Bool) async -> (problem: String?, item: String, copy: ToolOutcome?) {
+        guard CopyClassifier.kind(of: item) != nil else { return (nil, item, nil) }
+        let proof = await chosenProof(item, before: before, ordered: ordered)
+        return (Self.isFailure(proof.text) ? proof.text : nil, item, proof)
     }
 
     static func rect(_ value: Any?) -> CGRect? {
@@ -1478,6 +1742,7 @@ final class Toolbox {
 
     /// Presses a place found on a picture. The place is ringed for a moment first, so it is clear what was pressed.
     func press(at place: CGPoint, of picture: Picture, called name: String) async -> ToolOutcome {
+        if let refusal = await targetRefusal("mouse", ["action": .string("click")], ordered: isOrdered) { return refusal }
         guard let location = ClickStability.Location(normalized: place, pixels: picture.pixels, window: picture.window) else {
             return .init(text: "Could not locate that point inside the window.")
         }
@@ -1530,6 +1795,7 @@ final class Toolbox {
         }
         onAction("open \(name)")
         let running = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier)), front = NSWorkspace.shared.frontmostApplication
+        awareness.expectRaise(pid: nil, bundle: bundleID, at: .now)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         guard let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration) else {
@@ -1541,7 +1807,17 @@ final class Toolbox {
         target = Target(pid: Int(app.processIdentifier), windowID: nil, appName: shown, bundleID: bundleID)
         clearSnapshot()
         onStep(Step(app: shown, text: "open_app \(shown)", ok: true, acts: false))
-        return .init(text: "Opened \(shown).")
+        // Accepted by the system. Reached when a window of the app is seen now; an ordered step looks once and does not wait.
+        let window = await mainWindow(pid: Int(app.processIdentifier), waitSeconds: 0)
+        if let window {
+            let stamp = TargetStamp(pid: Int(app.processIdentifier), windowID: window.id, title: window.title)
+            modelStamp = stamp
+            anchorStamp = stamp
+            identityLost = false
+        }
+        let inFront = window == nil ? nil : await isFrontmost(pid: Int(app.processIdentifier), ordered: isOrdered)
+        let opened = OpenReply.make(name: shown, window: window.map { $0.title.isEmpty ? shown : $0.title }, inFront: inFront)
+        return ToolOutcome(text: opened.text, check: opened.uncertain ? .uncertain : nil, level: opened.level)
     }
 
     /// The app just opened may need a moment before its window can be read.
@@ -1726,29 +2002,44 @@ final class Toolbox {
         return "Pressed \(keys)."
     }
 
-    private func menu(_ path: String) async -> String {
+    private func menu(_ path: String) async -> ToolOutcome {
         let labels = path.split(separator: ">").map { [$0.trimmingCharacters(in: .whitespaces)] }.filter { !$0[0].isEmpty }
-        guard labels.count > 1 else { return "Give the menu path, e.g. Arquivo > Novo." }
-        let (problem, _) = await runMenu(labels)
-        return problem.map { "The menu \(path) did not run: \($0)" } ?? "Ran the menu \(path)."
+        guard labels.count > 1 else { return ToolOutcome(text: "Give the menu path, e.g. Arquivo > Novo.") }
+        let (problem, _, copy) = await runMenu(labels, ordered: isOrdered)
+        if let copy { return copy }
+        return ToolOutcome(text: problem.map { "The menu \(path) did not run: \($0)" } ?? "Ran the menu \(path).")
     }
 
-    private func openURL(_ raw: String) -> String {
+    /// Opens an address in the browser. The system taking it is accepted; the browser showing its host is what reaches the page.
+    private func openURL(_ raw: String, ordered: Bool) async -> ToolOutcome {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return "Give the address." }
+        guard !text.isEmpty else { return ToolOutcome(text: "Give the address.") }
         if !text.contains("://") { text = "https://" + text }
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
-            return "That is not a web address."
+            return ToolOutcome(text: "That is not a web address.")
         }
         onAction("open \(url.host ?? text)")
         let browser = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }
         if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier != browser, front.processIdentifier != getpid() {
             remember(.cameFrom(pid: Int(front.processIdentifier), name: front.localizedName ?? ""))
         }
-        guard NSWorkspace.shared.open(url) else { return "Could not open that address." }
+        awareness.expectRaise(pid: nil, bundle: browser, at: .now)
+        guard NSWorkspace.shared.open(url) else { return ToolOutcome(text: "Could not open that address.") }
         if let browser { remember(.page(url, browser: browser)) }
         clearSnapshot()
-        return "Opened \(url.absoluteString) in the browser."
+        guard let host = url.host?.lowercased(), !host.isEmpty else {
+            return ToolOutcome(text: "Sent \(url.absoluteString) to the browser.", check: .uncertain, level: .asked)
+        }
+        let waits: [Duration] = ordered ? [] : [.milliseconds(250), .milliseconds(600), .milliseconds(1200)]
+        let verdict = await ActionVerification.settle(.pageShows(host: host), waits: waits) {
+            ActionProbe(shownHost: await shownHost(bundle: browser))
+        }
+        switch verdict {
+        case .verified:
+            return ToolOutcome(text: "Opened \(host) in the browser. The page shows it.", level: .reached, proofGoal: "page:\(host)")
+        case .pending, .refuted, .unknown:
+            return ToolOutcome(text: "Sent \(host) to the browser. The page is not confirmed to show it yet.", check: .uncertain, level: .asked, proofGoal: "page:\(host)")
+        }
     }
 
     /// Taken by the driver, which already has the permission to see the screen; Flux itself has not.
@@ -1761,12 +2052,13 @@ final class Toolbox {
     private func look() async -> ToolOutcome {
         onAction("look at the screen")
         guard let seen = await seeScreen() else { return .init(text: "Could not capture the screen.") }
+        await offerReading()
         return shown(seen)
     }
 
     private func shown(_ seen: Glance) -> ToolOutcome {
         glance = seen
-        return .init(text: "A screenshot of \(seen.window == nil ? "the whole screen" : "the window, which is on another screen,") is attached in the next message. It is \(Int(seen.size.width)) by \(Int(seen.size.height)) pixels, and mouse takes places on it.", imageBase64: seen.data.base64EncodedString())
+        return .init(text: "A screenshot of \(seen.window == nil ? "the whole screen" : "the window of \(target?.appName ?? "the app") you work in, which is not in front on the main screen,") is attached in the next message. It is \(Int(seen.size.width)) by \(Int(seen.size.height)) pixels, and mouse takes places on it.", imageBase64: seen.data.base64EncodedString())
     }
 
     /// What a window said may no longer hold.
@@ -1827,9 +2119,201 @@ final class Toolbox {
         return windows.contains { ($0["window_id"] as? NSNumber)?.intValue == window.id }
     }
 
-    private func quitApp(_ name: String) -> String {
+    /// The page as the last window reading showed it: the window, and the hash of its address (the address itself is not kept). A reading
+    /// filtered by a query may leave the address out; then the hash of the same window stays, with the time it was read. Another window
+    /// replaces it, and a reading without a window binds nothing.
+    private func notePageAddress(_ reply: [String: Any], stamp: TargetStamp?) {
+        guard let stamp else { NavigationShortcut.pageNow = nil; return }
+        let kept = NavigationShortcut.pageNow.flatMap { $0.pid == stamp.pid && $0.windowID == stamp.windowID ? $0 : nil }
+        let address = (reply["elements"] as? [[String: Any]] ?? []).first(where: { $0["role"] as? String == "AXWebArea" })?["url"] as? String
+        if let address {
+            NavigationShortcut.pageNow = NumberedNavigation.Binding(pid: stamp.pid, windowID: stamp.windowID, digest: address.hashValue, at: Date())
+        } else {
+            NavigationShortcut.pageNow = kept ?? NumberedNavigation.Binding(pid: stamp.pid, windowID: stamp.windowID, digest: nil, at: .distantPast)
+        }
+    }
+
+    /// A press of a numbered page control, such as "Página 2". It is remembered only when the page was read just before the press and again
+    /// after it, in the same window, and its address changed. A correction to its sibling can then be made without asking a model again.
+    /// The reply is the same either way.
+    private func pressNumbered(_ aimed: Aim?) async -> ToolOutcome {
+        let label = aimed?.info.label ?? "", role = aimed?.info.role ?? ""
+        let before = NavigationShortcut.pageNow.flatMap { Date().timeIntervalSince($0.at) <= NumberedNavigation.trustedBefore ? $0 : nil }
+        let uniqueOnPage = rows.values.filter { $0.label == label }.count == 1
+        // What was remembered before is dropped: it stays only if this press is confirmed below.
+        NavigationShortcut.confirmedNumbered = nil
+        let text = await press(aimed)
+        guard text.hasPrefix("Pressed"), let target, let after = await read(), let afterPage = NavigationShortcut.pageNow else {
+            return ToolOutcome(text: text)
+        }
+        let privateOrChat = target.isWhatsApp || SafetyGate.isPrivate(app: after.app, title: after.title) || SystemTurn.isChatApp(after.app)
+            || after.chatName != nil || ChatContext.assistantBundle(target.bundleID)
+        NavigationShortcut.confirmedNumbered = NumberedNavigation.confirmedMove(
+            label: label, role: role, uniqueOnPage: uniqueOnPage, risky: SafetyGate.isRisky(label: label),
+            before: before, after: afterPage, app: after.app, title: after.title,
+            browser: SafetyGate.isBrowser(after.app), privateOrChat: privateOrChat)
+        return ToolOutcome(text: text)
+    }
+
+    /// Words that ask for a picture: a copy made for one is checked for a picture type as well.
+    private static let pictureWords: Set<String> = ["imagem", "imagens", "image", "images", "foto", "fotos", "photo", "photos", "picture", "pictures", "figura"]
+
+    /// Copy with keys: the clipboard must change, and hold a picture when one was asked for. What was copied is never read.
+    private func copied(_ keys: String, into aimed: Aim?) async -> ToolOutcome {
+        let before = ClipboardCheck.changeCount
+        let text = await pressKeys(keys, into: aimed)
+        guard text.hasPrefix("Pressed") else { return ToolOutcome(text: text) }
+        let picture = !Screen.words(request).isDisjoint(with: Self.pictureWords)
+        return await copyProof(picture ? .picture : .text, label: keys, reply: text, before: before, ordered: isOrdered)
+    }
+
+    /// The proof for a copy whose step was just taken. `before` is the clipboard count taken just before that step. An ordered step looks
+    /// once and does not wait; a step of the model looks a few times over a moment, longer for a picture.
+    func copyProof(_ kind: CopyKind, label: String, reply: String, before: Int, ordered: Bool) async -> ToolOutcome {
+        let picture = kind == .picture
+        let waits: [Duration]
+        if ordered {
+            waits = []
+        } else if picture {
+            waits = [.milliseconds(80), .milliseconds(200), .milliseconds(400), .milliseconds(800)]
+        } else {
+            waits = [.milliseconds(60), .milliseconds(150), .milliseconds(300)]
+        }
+        let verdict = await ActionVerification.settle(.copied(changeCountBefore: before, picture: picture), waits: waits) {
+            ActionProbe(changeCount: ClipboardCheck.changeCount, pictureTypes: picture ? ClipboardCheck.pictureTypes : nil)
+        }
+        let proof = CopyReply.make(verdict, kind: kind, label: label, reply: reply)
+        return ToolOutcome(text: proof.text, check: proof.uncertain ? .uncertain : nil, level: proof.level, proofGoal: "copy")
+    }
+
+    /// The reply after an item of a menu was chosen. A copying item is looked for on the clipboard; any other says only what was chosen.
+    /// `before` is the clipboard count taken just before the item was chosen.
+    func chosenProof(_ item: String, before: Int, ordered: Bool) async -> ToolOutcome {
+        guard let kind = CopyClassifier.kind(of: item) else { return ToolOutcome(text: "Chose “\(item)”.", level: .asked) }
+        return await copyProof(kind, label: item, reply: "Chose “\(item)”.", before: before, ordered: ordered)
+    }
+
+    /// The window as the driver lists it now: its id and title. Only the window list is asked, never the window's elements, because asking
+    /// for elements starts a new snapshot and the rows the model holds stop working. Nil when the window is not listed on screen.
+    private func identityNow(pid: Int, windowID: Int?) async -> TargetStamp? {
+        guard let windowID else { return nil }
+        let listed = await cua.call("list_windows", ["pid": pid, "session": CuaDriver.session])
+        guard listed.failureText == nil, let windows = listed["windows"] as? [[String: Any]] else { return nil }
+        guard let found = windows.first(where: { window in
+            (window["window_id"] as? NSNumber)?.intValue == windowID && window["is_on_screen"] as? Bool == true
+        }) else { return nil }
+        return TargetStamp(pid: pid, windowID: windowID, title: (found["title"] as? String) ?? "")
+    }
+
+    /// What a step acts on, from its tool and arguments. For keys, the key and its modifiers; for a mouse step, its action.
+    private func exposure(_ name: String, _ args: [String: JSONValue], ordered: Bool) -> ActExposure {
+        let combo = name == "press_keys" ? SafetyGate.parseKeys(args["keys"]?.stringValue ?? "") : nil
+        return ActExposureRule.of(tool: name, ordered: ordered, hasRow: args["row"] != nil, key: combo?.key,
+                                  modifiers: combo?.modifiers ?? [], mouseAction: args["action"]?.stringValue ?? "click")
+    }
+
+    /// Before a step goes out on the window or page in front, the window must still be the one that was read. A model's step is checked
+    /// against what the model was shown. An ordered step is checked against what Flux last read, and only when it commits or depends on a
+    /// location. The window is only listed here, so no element snapshot is replaced. Nil when the step may go on.
+    private func targetRefusal(_ name: String, _ args: [String: JSONValue], ordered: Bool) async -> ToolOutcome? {
+        if ActExposureRule.leavesRowRefusalToStep(tool: name, rowGiven: args["row"] != nil, rowAimed: aim(atRow: args["row"]?.intValue) != nil) {
+            return nil
+        }
+        let observed = ordered ? anchorStamp : modelStamp
+        switch TargetGuard.plan(exposure: exposure(name, args, ordered: ordered), ordered: ordered,
+                                observed: observed, targetPID: target?.pid, lost: identityLost) {
+        case .skip:
+            return nil
+        case .needReading(let text):
+            return ToolOutcome(text: text, needsReading: true)
+        case .verify(let recorded):
+            var verdict = TargetGuard.compare(recorded, await identityNow(pid: target?.pid ?? recorded.pid, windowID: target?.windowID))
+            if verdict.isUnverifiable {
+                // Observed once more before refusing: a window that was unreadable for a moment is not a window that changed.
+                try? await Task.sleep(for: .milliseconds(150))
+                verdict = TargetGuard.compare(recorded, await identityNow(pid: target?.pid ?? recorded.pid, windowID: target?.windowID))
+            }
+            switch TargetGuard.admit(verdict) {
+            case .admit:
+                return nil
+            case .refuse(let text):
+                // A model's window that cannot be checked is held until it is read again. An ordered step is not held that way.
+                if !ordered { identityLost = true }
+                return ToolOutcome(text: text, needsReading: true)
+            }
+        }
+    }
+
+    private enum Reacquired {
+        case found(Aim)
+        case refused(String)
+    }
+
+    /// The field the last find listed, read again in a fresh snapshot. It must be the only field with that role and label, and it must still
+    /// hold the value the listing had. The write then goes to that field in the new snapshot, never to a row number of the old one.
+    private func reacquire(_ field: Screen.Control) async -> Reacquired {
+        guard let fresh = await read() else { return .refused("Blocked: the window could not be read again. Call find, then write.") }
+        let same = fresh.controls.filter { $0.isField && $0.role == field.role && $0.label == field.label }
+        let holds: Bool? = same.count == 1 ? same[0].value == field.value : nil
+        if case .refused(let why) = WriteBaseline.decide(holdsValue: holds, stamp: .same) {
+            return .refused("Blocked: \(why). Call find again, then write.")
+        }
+        guard let match = same.first, let aimed = aim(atRow: match.row) else {
+            return .refused("Blocked: the field could not be found again. Call find, then write.")
+        }
+        return .found(aimed)
+    }
+
+    /// Whether the app is in front, looked at once for an ordered step and a few times over a moment for a model's. Nil when it cannot be read.
+    private func isFrontmost(pid: Int, ordered: Bool) async -> Bool? {
+        #if DEBUG
+        // Under a practice run the test app is never brought forward, so it counts as in front, as `bringForward` decides.
+        if Self.onlyApp != nil { return true }
+        #endif
+        let waits: [Duration] = ordered ? [] : [.milliseconds(120), .milliseconds(300)]
+        let verdict = await ActionVerification.settle(.frontmost(pid: pid), waits: waits) {
+            ActionProbe(frontPID: NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) })
+        }
+        switch verdict {
+        case .verified: return true
+        case .pending: return false
+        case .refuted, .unknown: return nil
+        }
+    }
+
+    /// The host of the address that the front page of the browser with this bundle shows. Only the host leaves this function, never the address.
+    private func shownHost(bundle: String?) async -> String? {
+        guard let bundle, let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { return nil }
+        let pid = Int(app.processIdentifier)
+        let listed = await cua.call("list_windows", ["pid": pid, "session": CuaDriver.session])
+        let windows = (listed["windows"] as? [[String: Any]] ?? []).filter {
+            ($0["layer"] as? NSNumber)?.intValue == 0 && ($0["is_on_screen"] as? Bool) == true
+        }
+        guard let window = Self.pages(among: windows).max(by: { rank($0) < rank($1) }),
+              let id = (window["window_id"] as? NSNumber)?.intValue else { return nil }
+        let state = await cua.call("get_window_state", ["pid": pid, "window_id": id, "include_screenshot": false, "tree_format": "elements",
+                                                        "max_elements": 650, "timeout_ms": 1000, "session": CuaDriver.session], timeout: 2)
+        let page = (state["elements"] as? [[String: Any]] ?? []).first { $0["role"] as? String == "AXWebArea" }
+        return (page?["url"] as? String ?? page?["document"] as? String).flatMap(HostProof.host(of:))
+    }
+
+
+    /// A quit counts only when the app is seen to be gone. One that still runs may be asking to save, and that is said.
+    private func quitChecked(_ text: String, pid: pid_t) async -> ToolOutcome {
+        let verdict = await ActionVerification.settle(.appGone(pid: Int(pid)),
+                                                      waits: [.milliseconds(250), .milliseconds(600), .milliseconds(1200)]) {
+            ActionProbe(appRunning: NSRunningApplication(processIdentifier: pid).map { !$0.isTerminated } ?? false)
+        }
+        switch verdict {
+        case .verified: return .init(text: text)
+        case .pending(let why), .refuted(let why), .unknown(let why):
+            return .init(text: "\(text) Not confirmed: \(why). It may be asking to save.", check: .uncertain)
+        }
+    }
+
+    private func quitApp(_ name: String) -> (text: String, pid: pid_t?) {
         let wanted = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
-        guard !wanted.isEmpty else { return "Give the app name." }
+        guard !wanted.isEmpty else { return ("Give the app name.", nil) }
         let known = AppIndex.shared.bundleID(for: name)
         let me = ProcessInfo.processInfo.processIdentifier
         let match = NSWorkspace.shared.runningApplications.first { app in
@@ -1840,12 +2324,12 @@ final class Toolbox {
             let bundle = (app.bundleIdentifier ?? "").lowercased()
             return " \(appName) ".contains(" \(wanted) ") || bundle.hasSuffix(".\(wanted)")
         }
-        guard let match else { return "\(name) is not running." }
+        guard let match else { return ("\(name) is not running.", nil) }
         onAction("quit \(match.localizedName ?? name)")
         match.terminate()
         if let bundle = match.bundleIdentifier { remember(.quit(bundleID: bundle, name: match.localizedName ?? name)) }
         if target?.pid == Int(match.processIdentifier) { target = nil }
-        return "Asked \(match.localizedName ?? name) to quit."
+        return ("Asked \(match.localizedName ?? name) to quit.", match.processIdentifier)
     }
 }
 

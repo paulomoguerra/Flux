@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var registered: (shortcut: TalkShortcut, paused: Bool, escape: Bool, session: Bool)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The XCTest host launches the app too. It starts nothing: no pill, no observers, no models, and no files outside its own profile.
+        guard !Paths.isUnderTest else { return }
         #if DEBUG
         if Toolbox.hidesItself {
             // A pinned test copy stays out of sight, so nobody takes it for the real Flux.

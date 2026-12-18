@@ -81,6 +81,10 @@ enum Look: String, CaseIterable, Identifiable {
 }
 
 enum SpeechRecognizer: String, CaseIterable, Identifiable {
+    /// The fewest wrong words in Portuguese with English in it, measured on 18/12/2026. 2.4 GB.
+    case cohere = "nativ-community/cohere-transcribe-2.0-8bit"
+    /// Close to Whisper in a fifth of the size, and twice as fast.
+    case cohereNano = "nativ-community/cohere-transcribe-2.0-nano-8bit"
     /// Built into macOS. Writes while you speak; the others wait for the end.
     case apple = "apple"
     case parakeet = "mlx-community/parakeet-tdt-0.6b-v3"
@@ -88,6 +92,8 @@ enum SpeechRecognizer: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .cohere: "Cohere Transcribe 2.0"
+        case .cohereNano: "Cohere Transcribe 2.0 Nano"
         case .apple: "macOS (live)"
         case .parakeet: "Parakeet v3"
         case .whisperTurbo: "Whisper Large v3 Turbo"
@@ -201,6 +207,13 @@ final class AppSettings {
     var rememberThings: Bool { didSet { save("rememberThings", rememberThings) } }
     var learnSkills: Bool { didSet { save("learnSkills", learnSkills) } }
     var trackActivity: Bool { didSet { save("trackActivity", trackActivity) } }
+    /// Follows the window in use while Flux runs. Off by default. Nothing it notices is written to the journal or to memory.
+    var liveAwareness: Bool {
+        didSet {
+            save("liveAwareness", liveAwareness)
+            NotificationCenter.default.post(name: LiveAwareness.changed, object: nil)
+        }
+    }
     var keepJournal: Bool { didSet { save("keepJournal", keepJournal) } }
     var keepDiagnostics: Bool {
         didSet {
@@ -332,7 +345,7 @@ final class AppSettings {
         pillPosition = defaults.data(forKey: "pillPosition").flatMap { try? JSONDecoder().decode(PillPosition.self, from: $0) }
         onlyMyVoice = defaults.bool(forKey: "onlyMyVoice")
         strictVoice = defaults.object(forKey: "strictVoice") as? Bool ?? true
-        recognizer = SpeechRecognizer(rawValue: defaults.string(forKey: "recognizer") ?? "") ?? .apple
+        recognizer = SpeechRecognizer(rawValue: defaults.string(forKey: "recognizer") ?? "") ?? .cohere
         spokenLanguage = SpokenLanguage(rawValue: defaults.string(forKey: "spokenLanguage") ?? "")
             ?? (Locale.preferredLanguages.first?.hasPrefix("pt") == true ? .portuguese : .both)
         voicePT = defaults.string(forKey: "voicePT") ?? "pm_alex"
@@ -342,6 +355,7 @@ final class AppSettings {
         rememberThings = defaults.object(forKey: "rememberThings") as? Bool ?? true
         learnSkills = defaults.object(forKey: "learnSkills") as? Bool ?? true
         trackActivity = defaults.bool(forKey: "trackActivity")
+        liveAwareness = defaults.bool(forKey: "liveAwareness")
         keepJournal = defaults.bool(forKey: "keepJournal")
         keepDiagnostics = defaults.bool(forKey: "keepDiagnostics")
         appleData = defaults.bool(forKey: "appleData")

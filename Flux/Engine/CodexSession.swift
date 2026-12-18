@@ -1,8 +1,43 @@
 import Foundation
 import Observation
 
-/// Owns one Codex process from launch until quit. A clean ephemeral thread is prepared
-/// ahead of each turn so a previous transcript cannot leak into a future request.
+/// When a live Codex thread may take the next request, and which event belongs to which turn. Kept apart from the
+/// process, so the rules can be tested without Codex.
+enum CodexThreadRules {
+    /// A thread is retired after this many turns, and its history is carried into the next one.
+    static let maxTurns = 24
+    static let idleLimit: TimeInterval = 600
+
+    /// A thread is kept only for the scope it was started in, while it is young and while nothing has been idle for long.
+    static func reusable(threadScope: String?, scope: String, turns: Int, lastEnded: Date?, now: Date) -> Bool {
+        guard let threadScope, threadScope == scope, turns < maxTurns else { return false }
+        guard let lastEnded else { return true }
+        return now.timeIntervalSince(lastEnded) <= idleLimit
+    }
+
+    /// An event reaches a turn only from its own thread and, once the turn's id is known, only with that id. A cancelled
+    /// or finished turn's late events therefore never reach the turn that follows it.
+    static func belongs(eventThread: String?, eventTurn: String?, turnThread: String, turnID: String?) -> Bool {
+        guard eventThread == turnThread else { return false }
+        guard let eventTurn, let turnID else { return true }
+        return eventTurn == turnID
+    }
+
+    static func turnID(in params: [String: Any]) -> String? {
+        params["turnId"] as? String ?? (params["turn"] as? [String: Any])?["id"] as? String
+    }
+
+    /// Whether a thread may outlive its turn. Only a turn with context shared, task memory on, no private window in front and
+    /// no answers-only request keeps its thread. Every other turn runs on a thread of its own, retired before and after.
+    static func keepsThread(shareContext: Bool, taskMemory: Bool, privateContext: Bool, answersOnly: Bool) -> Bool {
+        shareContext && taskMemory && !privateContext && !answersOnly
+    }
+}
+
+/// Owns one Codex process from launch until quit, and the live thread the conversation runs in. The thread is kept
+/// across turns that finished cleanly, so each request is answered with what came before it. It is retired after any
+/// turn that ended badly, a change of scope, a reset, a long idle time or the turn limit. The next request then starts
+/// a new thread, and the history is sent with it.
 @MainActor @Observable
 final class CodexSession {
     enum State: Equatable { case off, connecting, ready, busy, failed(String) }
@@ -12,19 +47,35 @@ final class CodexSession {
     @ObservationIgnored private var writer: FileHandle?
     @ObservationIgnored private(set) var model: CodexModel = .terra
     @ObservationIgnored private var workspace: URL?
-    /// The tools are given when a thread is prepared, so turning these on or off needs a new one.
+    /// The tools are given when a thread is started, so turning these on or off needs a new one.
     @ObservationIgnored private var hasApple = false
     @ObservationIgnored private var buffer = Data()
     @ObservationIgnored private var pending: [Int: CheckedContinuation<[String: Any], Error>] = [:]
     @ObservationIgnored private var serial = 0
-    @ObservationIgnored private var prepared: String?
+    /// The live thread, the scope it was started for, and how it has been used.
+    @ObservationIgnored private var thread: String?
+    @ObservationIgnored private var threadScope: String?
+    @ObservationIgnored private var threadTurns = 0
+    @ObservationIgnored private var threadEnded: Date?
+    /// Nothing has been sent to this thread yet, so the next request carries the opening.
+    @ObservationIgnored private var threadFresh = true
     @ObservationIgnored private var active: Turn?
     @ObservationIgnored private var recovery: Task<Void, Never>?
     @ObservationIgnored private var toolTask: Task<Void, Never>?
     @ObservationIgnored private let toolbox: Toolbox
     @ObservationIgnored var onCall: (String, [String: JSONValue]) -> Void = { _, _ in }
+    /// Called when a tool saw a private window, so the owner can mark the turn it belongs to.
+    @ObservationIgnored var onPrivateObserved: () -> Void = {}
 
-    init(toolbox: Toolbox) { self.toolbox = toolbox }
+    /// `executable` and `prefix` replace the installed Codex, so tests can run a scripted app-server. Production uses the defaults.
+    @ObservationIgnored private let executable: String?
+    @ObservationIgnored private let prefix: [String]
+
+    init(toolbox: Toolbox, executable: String? = nil, prefix: [String] = []) {
+        self.toolbox = toolbox
+        self.executable = executable
+        self.prefix = prefix
+    }
 
     private final class Turn {
         let thread: String
@@ -35,6 +86,8 @@ final class CodexSession {
         var tokens = ""
         var calls = 0
         var outcome: Result<String, Error>?
+        /// A tool saw a private window during this turn, so its thread is retired whatever the turn was.
+        var observedPrivate = false
         let answersOnly: Bool
         let traceID: Int
         init(_ thread: String, answersOnly: Bool) {
@@ -64,14 +117,14 @@ final class CodexSession {
         hasApple = AppleData.isOn
         workspace = new
         state = .connecting
-        guard let binary = Paths.resolve("codex") else { state = .failed("Codex não instalado"); return }
+        guard let binary = executable ?? Paths.resolve("codex") else { state = .failed("Codex não instalado"); return }
         let child = Process()
         let input = Pipe(), output = Pipe()
         child.standardInput = input
         child.standardOutput = output
         child.standardError = FileHandle.nullDevice
         child.executableURL = URL(fileURLWithPath: binary)
-        child.arguments = ["app-server", "--stdio", "--disable", "shell_tool", "--disable", "multi_agent",
+        child.arguments = prefix + ["app-server", "--stdio", "--disable", "shell_tool", "--disable", "multi_agent",
                            "--disable", "plugins", "--disable", "apps", "-c", "mcp_servers={}", "-c", "web_search=\"disabled\""] + Paths.codexWithoutSkills + Paths.codexReportsNothing
         child.environment = OnDemandRunner.subscriptionEnvironment(Paths.childEnvironment)
         try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
@@ -105,7 +158,11 @@ final class CodexSession {
                 try self.write(["method":"initialized", "params":[:] as [String: Any]])
                 let account = try await self.rpc("account/read", ["refreshToken":false])
                 guard (account["account"] as? [String: Any])?["type"] as? String == "chatgpt" else { throw Failure.auth }
-                try await self.prepare(new)
+                guard self.process === child else { return }
+                self.state = .ready
+                #if DEBUG
+                if Toolbox.onlyApp != nil { print("CODEX READY pid=\(self.processID ?? 0)") }
+                #endif
             } catch {
                 guard self.process === child else { return }
                 self.fail(error as? Failure ?? .invalid, retry: false)
@@ -113,7 +170,8 @@ final class CodexSession {
         }
     }
 
-    private func prepare(_ workspace: URL) async throws {
+    /// Starts a thread for one scope. Nothing has been sent to it yet, so its first request carries the opening.
+    private func startThread(_ workspace: URL, scope: String) async throws -> String {
         let tools: [[String:Any]] = Toolbox.all.map { spec in
             let function = spec.schema["function"] as? [String:Any]
             return ["name":spec.name, "type":"function", "description":spec.description,
@@ -127,11 +185,11 @@ final class CodexSession {
         ])
         guard response["model"] as? String == model.rawValue,
               let id = (response["thread"] as? [String:Any])?["id"] as? String else { throw Failure.invalid }
-        prepared = id
-        state = .ready
-        #if DEBUG
-        if Toolbox.onlyApp != nil { print("CODEX READY pid=\(processID ?? 0)") }
-        #endif
+        threadScope = scope
+        threadTurns = 0
+        threadEnded = nil
+        threadFresh = true
+        return id
     }
 
     func cancelActiveTurn() {
@@ -140,41 +198,58 @@ final class CodexSession {
         active.outcome = .failure(CancellationError())
     }
 
-    func decide(_ prompt: String, effort: ModelEffort, answersOnly: Bool = false) async throws -> TerraDecision {
+    /// The conversation ends here: a turn under way is cancelled, and the live thread is retired. The next request starts a new one.
+    func forgetThread() {
+        if active != nil { cancelActiveTurn() } else { retireThread(interrupting: nil) }
+    }
+
+    /// One decision in the live thread. `prompt` is this request alone. `opening` (the instructions and the earlier turns)
+    /// goes ahead of it only while the thread has not been used, because the thread still holds it otherwise.
+    /// `keep` is false unless the turn may leave its thread for the next one (see `CodexThreadRules.keepsThread`). A turn that
+    /// may not keep it starts on a new thread, and that thread is retired when the turn ends.
+    func decide(_ prompt: String, opening: String = "", scope: String = "", effort: ModelEffort, answersOnly: Bool = false, keep: Bool = false) async throws -> TerraDecision {
         let deadline = ContinuousClock.now + .seconds(25)
         while state == .connecting, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(30)) }
         try Task.checkCancellation()
-        guard let thread = prepared, let workspace, let child = process, child.isRunning, active == nil else { throw Failure.offline }
-        let turn = Turn(thread, answersOnly: answersOnly)
-        prepared = nil
+        guard let workspace, let child = process, child.isRunning, active == nil else { throw Failure.offline }
+        let reused = keep && thread != nil && CodexThreadRules.reusable(threadScope: threadScope, scope: scope, turns: threadTurns, lastEnded: threadEnded, now: Date())
+        if !reused {
+            retireThread(interrupting: nil)
+            let started = try await startThread(workspace, scope: scope)
+            guard process === child, active == nil else { throw Failure.offline }
+            thread = started
+        }
+        guard let threadID = thread else { throw Failure.offline }
+        #if DEBUG
+        // Traces only whether the thread was reused, never what it holds.
+        if Toolbox.onlyApp != nil { print("CODEX THREAD \(reused ? "reused" : "new") keep=\(keep)") }
+        #endif
+        let turn = Turn(threadID, answersOnly: answersOnly)
+        let text = threadFresh && !opening.isEmpty ? opening + "\n" + prompt : prompt
+        threadFresh = false
         active = turn
         state = .busy
+        var finished = false
         defer {
-            if active === turn {
-                active = nil
-                toolTask?.cancel()
-                toolTask = nil
-                state = .connecting
-                Task { [weak self] in
-                    guard let self, self.process === child else { return }
-                    if (try? turn.outcome?.get()) == nil, let id = turn.id {
-                        _ = try? await self.rpc("turn/interrupt", ["threadId":thread,"turnId":id])
-                    }
-                    guard self.process === child else { return }
-                    _ = try? await self.rpc("thread/unsubscribe", ["threadId":thread])
-                    guard self.process === child else { return }
-                    do { try await self.prepare(workspace) }
-                    catch { if self.process === child { self.fail(.offline, retry: true) } }
-                }
+            if active === turn { active = nil }
+            toolTask?.cancel()
+            toolTask = nil
+            if process === child { state = .ready }
+            // A thread stays only after a clean turn that may keep it. Anything else is retired, and an unfinished turn is interrupted.
+            if finished && keep && !turn.observedPrivate {
+                threadEnded = Date()
+                threadTurns += 1
+            } else {
+                retireThread(interrupting: finished ? nil : turn.id)
             }
         }
         let asked = ContinuousClock.now
         let started = try await rpc("turn/start", [
-            "threadId":thread, "model":model.rawValue, "effort":effort.rawValue,
-            "input":[["type":"text","text":prompt]],
-            "outputSchema":try JSONSerialization.jsonObject(with: TerraDecision.schema)
+            "threadId": threadID, "model": model.rawValue, "effort": effort.rawValue,
+            "input": [["type": "text", "text": text]],
+            "outputSchema": try JSONSerialization.jsonObject(with: TerraDecision.schema)
         ])
-        turn.id = (started["turn"] as? [String:Any])?["id"] as? String
+        turn.id = (started["turn"] as? [String: Any])?["id"] as? String
         let limit = ContinuousClock.now + .seconds(180)
         while turn.outcome == nil, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(25)) }
         try Task.checkCancellation()
@@ -182,7 +257,26 @@ final class CodexSession {
         #if DEBUG
         if Toolbox.onlyApp != nil { print("CODEX TOOK \(Int(asked.duration(to: .now) / .milliseconds(1))) ms, \(turn.tokens)") }
         #endif
-        return try TerraDecision.decode(outcome.get(), alreadyActed: turn.acted)
+        let decision = try TerraDecision.decode(outcome.get(), alreadyActed: turn.acted)
+        finished = true
+        return decision
+    }
+
+    /// Ends the thread: an interrupt for a turn still running on it, then an unsubscribe. Its events are ignored from now on.
+    private func retireThread(interrupting turnID: String?) {
+        let retired = thread
+        thread = nil
+        threadScope = nil
+        threadTurns = 0
+        threadEnded = nil
+        threadFresh = true
+        guard let retired, let child = process else { return }
+        Task { [weak self] in
+            guard let self, self.process === child else { return }
+            if let turnID { _ = try? await self.rpc("turn/interrupt", ["threadId": retired, "turnId": turnID]) }
+            guard self.process === child else { return }
+            _ = try? await self.rpc("thread/unsubscribe", ["threadId": retired])
+        }
     }
 
     private func write(_ object: [String:Any]) throws {
@@ -228,7 +322,8 @@ final class CodexSession {
                 else { try? write(["id":id, "error":["code":-32601, "message":"Not supported by Flux"] as [String:Any]]) }
                 continue
             }
-            guard let active, params["threadId"] as? String == active.thread else { continue }
+            guard let active, CodexThreadRules.belongs(eventThread: params["threadId"] as? String, eventTurn: CodexThreadRules.turnID(in: params),
+                                                       turnThread: active.thread, turnID: active.id) else { continue }
             if method == "item/completed", let item = params["item"] as? [String:Any],
                item["type"] as? String == "agentMessage", let text = item["text"] as? String {
                 active.answer = text
@@ -245,7 +340,9 @@ final class CodexSession {
     }
 
     private func handleTool(_ id: Any, _ params: [String:Any]) {
-        guard let active, !active.answersOnly, params["threadId"] as? String == active.thread,
+        guard let active, !active.answersOnly,
+              CodexThreadRules.belongs(eventThread: params["threadId"] as? String, eventTurn: CodexThreadRules.turnID(in: params),
+                                       turnThread: active.thread, turnID: active.id),
               active.outcome == nil, toolTask == nil, let name = params["tool"] as? String,
               Toolbox.all.contains(where: { $0.name == name }),
               let input = params["arguments"] as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: input),
@@ -260,6 +357,11 @@ final class CodexSession {
             guard let self, self.active === active, !Task.isCancelled else { return }
             let outcome = await Diagnostics.$turn.withValue(active.traceID) {
                 await self.toolbox.execute(name, args)
+            }
+            // What a tool saw in a private window stays in this thread, so the thread does not outlive the turn.
+            if SafetyGate.isPrivate(app: self.toolbox.target?.appName ?? "", title: self.toolbox.lastRead?.title ?? "") {
+                active.observedPrivate = true
+                self.onPrivateObserved()
             }
             guard self.active === active, !Task.isCancelled else { return }
             self.toolTask = nil
@@ -287,7 +389,11 @@ final class CodexSession {
         recovery?.cancel()
         recovery = nil
         workspace = nil
-        prepared = nil
+        thread = nil
+        threadScope = nil
+        threadTurns = 0
+        threadEnded = nil
+        threadFresh = true
         toolTask?.cancel()
         toolTask = nil
         active?.outcome = .failure(Failure.offline)

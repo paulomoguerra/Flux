@@ -37,7 +37,7 @@ struct ActionLedger {
     /// `record` is something made without a window: an event, a reminder, a note, a shortcut run.
     enum Kind: Equatable { case control, focus, typing, commit, scroll, opening, quitting, sound, record }
 
-    struct Action: Equatable {
+    struct Action: Hashable {
         var kind: Kind
         var app: String
         /// Names the control, keys or menu item, never its row number: rows are numbered again at every read.
@@ -76,6 +76,7 @@ struct ActionLedger {
             case "mouse" where text("action") == "move": return nil
             case "mouse": self.init(kind: weighty ? .commit : .control, app: app, target: "mouse \(text("action")) \(named) \(ActionLedger.plain(text("what"))) \(text("x")),\(text("y"))")
             case "context_menu": self.init(kind: weighty ? .commit : .control, app: app, target: "context \(text("row")) \(ActionLedger.plain(text("item")))")
+            case "flux_window", "undo", "watch_window": self.init(kind: .control, app: "", target: tool, guarded: false)
             case "close_window": self.init(kind: .control, app: app, target: "close window")
             case "close_notification": self.init(kind: .control, app: "", target: "notification \(ActionLedger.plain(text("text")))", guarded: false)
             case "menu":
@@ -93,7 +94,7 @@ struct ActionLedger {
         }
     }
 
-    private struct Doubt { let action: Action; var seen = false }
+    private struct Doubt { let action: Action; var seen = false; var goal: String? = nil }
 
     /// Changes with every request, so a late answer to a stopped turn is not written into the next one.
     private(set) var turn = 0
@@ -104,16 +105,61 @@ struct ActionLedger {
     /// Apps where a brain's text was not written. Sending there would send whatever the field already held.
     private var unwritten: Set<String> = []
     private(set) var acted = false
+    /// Steps that changed nothing, counted in a row for each step. Two in a row for one step is a loop.
+    private var stuck: [Action: Int] = [:]
+    /// Other steps that got stuck while a loop was on. Two is the most a brain may try before it has to say what did not work.
+    private var detours = 0
+    /// The user switched to another app during this job. Actions wait until the window the job read is found again as it was.
+    private var tookOver = false
+    /// Sending or deleting is not left to a job the user took over: it waits for a new order.
+    private var sendingHeld = false
+    /// The last reading of the window (find, look) and how many times in a row it came back the same, with nothing done between.
+    private var readRepeat: (fingerprint: Int, count: Int)?
+
+    /// Said after the same reading came back three times with nothing done between it.
+    static let sameReading = "That is the same reading as the last two times, and nothing was done in between. It has not changed: try another way, or tell the user."
 
     /// A new request from the user is a new order, even in the same words.
     mutating func reset() { self = ActionLedger(turn: turn + 1) }
+
+    /// The user moved to another app during this job. Nothing else is done until the window is read again, and sending waits for a new order.
+    mutating func noteTakeover() {
+        tookOver = true
+        sendingHeld = true
+    }
+
+    /// The window was read again after a takeover, so the next step can be chosen from what is there now.
+    /// Called only when the window found is the one read before the switch; see `TargetGuard.clearsTakeover`.
+    mutating func noteFreshRead() { tookOver = false }
+
+    /// Whether a takeover is still in place. Ordered steps from the user's own words are not held by it.
+    var isTakenOver: Bool { tookOver }
+
+    /// Names the goal a doubt waits for, so a later proof of that same goal settles it. `saw(fields:)` does the same for typed text.
+    mutating func tag(_ action: Action, goal: String) {
+        for index in doubts.indices where doubts[index].action == action { doubts[index].goal = goal }
+    }
+
+    /// A proof of this goal was seen: doubts that waited for it are settled, as an earlier copy is once a later copy is seen to land.
+    mutating func settle(goal: String) {
+        for index in doubts.indices where doubts[index].goal == goal { doubts[index].seen = true }
+    }
+
+    /// Counts a reading of the window that came back with the same text as the one before, with nothing done between.
+    mutating func noteRead(_ text: String) -> Int {
+        let fingerprint = text.hashValue
+        let count = readRepeat?.fingerprint == fingerprint ? (readRepeat?.count ?? 0) + 1 : 1
+        readRepeat = (fingerprint, count)
+        return count
+    }
 
     init() {}
     private init(turn: Int) { self.turn = turn }
 
     /// Whether the model may be about to claim something nobody could confirm: an action with an unknown result, or a
     /// failure that no later success of the same kind made up for.
-    var unconfirmed: Bool { !unmet.isEmpty || doubts.contains { !$0.seen } }
+    /// A takeover that no fresh read has settled counts too: what was done before it may no longer be what is on the screen.
+    var unconfirmed: Bool { !unmet.isEmpty || doubts.contains { !$0.seen } || tookOver }
 
     /// What is missing is only an event, a note or a thread that was turned down for a known reason, so nothing is in doubt.
     var onlyTurnedDown: Bool { unmet == [.record] && !doubts.contains { !$0.seen } }
@@ -121,11 +167,28 @@ struct ActionLedger {
     /// Why a brain may not take this step now, or nil.
     func refusal(of action: Action) -> String? {
         guard action.guarded else { return nil }
+        if sendingHeld, action.kind == .commit {
+            return "Blocked: the user took over the Mac during this job, so sending or deleting needs a new order from them. Tell them what is left."
+        }
+        if tookOver {
+            return "Blocked: the user switched to another app during this job. Call find to read the window in front again, then do only what is still asked."
+        }
         if doubts.contains(where: { Self.repeats(action, $0) }) {
             return "Blocked: this may already have happened and its result could not be confirmed. Do not repeat it or do it another way. Check with find or look, then tell the user what could not be confirmed."
         }
         if action.kind == .commit, unwritten.contains(action.app) {
             return "Blocked: the text was not written, so sending now could send something else. Call find, write it in the message field and only then send. If there is no field, tell the user."
+        }
+        // A loop: a step that changed nothing twice. A different step may be tried, twice at most, then the job stops.
+        if stuck.contains(where: { $0.value >= 2 }) {
+            if stuck[action, default: 0] >= 2 {
+                return detours >= 2
+                    ? "Blocked: three different ways were tried and none changed the screen. Stop, and tell the user what did not work."
+                    : "Blocked: this step changed nothing twice in a row, so it is a loop. Try one different safe way: find the control again, press another control, or use a keyboard shortcut. Do not repeat it."
+            }
+            if detours >= 2 {
+                return "Blocked: three different ways were tried and none changed the screen. Stop, and tell the user what did not work."
+            }
         }
         if failures.contains(where: { $0.action == action && $0.count >= 2 }) {
             return "Blocked: this failed twice in a row and would fail again. Try a different way, or tell the user it did not work."
@@ -135,9 +198,12 @@ struct ActionLedger {
 
     /// `ordered` steps come from Flux's own checked flows. Their failures are handled there; only their doubts matter to a brain.
     mutating func record(_ action: Action, _ result: Result, ordered: Bool = false) {
+        readRepeat = nil
         switch result {
         case .done:
             acted = true
+            stuck = [:]
+            detours = 0
             doubts.removeAll { $0.action == action }
             if action.typed != nil { unwritten.remove(action.app) }
             if action.kind == .scroll {
@@ -151,9 +217,13 @@ struct ActionLedger {
             // Reaching the end after having moved is what "rola até o fim" asks for.
             record(action, scrolled.contains(action) ? .done : .refused, ordered: ordered)
         case .uncertain:
+            noteStuck(action)
             if !doubts.contains(where: { $0.action == action }) { doubts.append(Doubt(action: action)) }
             if action.typed != nil { unwritten.remove(action.app) }
         case .failed, .refused:
+            // Only a step the driver actually answered counts toward a loop. A refusal came before the driver, for example a stale row:
+            // that is answered by reading the window again, not by trying another way.
+            if result == .failed { noteStuck(action) }
             if result == .failed {
                 if let index = failures.firstIndex(where: { $0.action == action }) { failures[index].count += 1 }
                 else { failures.append((action, 1)) }
@@ -161,6 +231,12 @@ struct ActionLedger {
             if !ordered, !unmet.contains(action.kind) { unmet.append(action.kind) }
             if !ordered, action.typed?.isEmpty == false { unwritten.insert(action.app) }
         }
+    }
+
+    /// A step that changed nothing. Trying a different step while one is stuck counts as a detour.
+    private mutating func noteStuck(_ action: Action) {
+        if stuck[action] == nil, stuck.contains(where: { $0.value >= 2 }) { detours += 1 }
+        stuck[action, default: 0] += 1
     }
 
     /// A field that now holds exactly the uncertain text settles that doubt. The text is there, so typing it again stays blocked.
@@ -187,6 +263,13 @@ struct ActionLedger {
 
     /// Judged from what the driver answered. The wording alone cannot tell a refusal from an answer that was lost.
     static func judge(_ outcome: ToolOutcome, _ delivery: Delivery, action: Action? = nil) -> Result {
+        let result = judgedByDelivery(outcome, delivery, action: action)
+        // A check made after the act may lower a success. It never turns a doubt or a failure into a success.
+        guard result == .done, let check = outcome.check else { return result }
+        return check
+    }
+
+    private static func judgedByDelivery(_ outcome: ToolOutcome, _ delivery: Delivery, action: Action? = nil) -> Result {
         if delivery.unverified, let action, action.kind == .commit || action.kind == .typing { return .uncertain }
         if let chat = outcome.chatScroll {
             return switch chat {

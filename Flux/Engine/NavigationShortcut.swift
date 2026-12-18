@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Navigation plain enough to decide without a model: one scroll, one page back, one tab.
@@ -7,6 +8,13 @@ import Foundation
 final class NavigationShortcut {
     /// How long "mais um pouco" still refers to the last scroll.
     static let memory: TimeInterval = 15
+
+    /// The numbered page control whose move was confirmed last, by the page address changing. Only a correction made within
+    /// `NumberedNavigation.ttl` may use it. The Toolbox sets it where it sees the press.
+    static var confirmedNumbered: NumberedNavigation.Memory?
+
+    /// The page as the Toolbox last read it: its window, the hash of its address and when. Set by the Toolbox at each reading that binds a window.
+    static var pageNow: NumberedNavigation.Binding?
 
     private struct Scroll {
         let direction: String
@@ -37,6 +45,8 @@ final class NavigationShortcut {
     /// An app to open, a level for the volume or a control called by its very name. Nobody has to interpret "abre o Safari" or
     /// "clica em Salvar" when there is one Safari and one Salvar.
     static func plain(_ text: String, apps: (String) -> String?, screen: () async -> Screen?) async -> TerraDecision? {
+        // "eu pedi a três" after a confirmed "Página 2" presses "Página 3". It is decided before any other reading of the request.
+        if let correction = await numberedCorrection(text, screen: screen, now: Date()) { return correction }
         // "Com o mouse" asks for the pointer, which is a brain's.
         guard order(in: text) != nil, Clauses.split(text).count == 1, !AppIndex.fold(text).contains("mouse") else { return nil }
         switch QuickCommand.parse(text, apps: apps) {
@@ -48,6 +58,27 @@ final class NavigationShortcut {
             return TerraDecision(action: .click, value: label, target: "")
         default: return nil
         }
+    }
+
+    /// The correction to a numbered page control confirmed a moment ago. Only the explicit phrase counts. The window and address must still be
+    /// the ones the move led to, the app in front must be the one the move was made in, and the sibling must be the one exact unique control
+    /// that is not risky. The window is checked from the last reading before any new one is asked for, and again on the screen read for siblings.
+    private static func numberedCorrection(_ text: String, screen: () async -> Screen?, now: Date) async -> TerraDecision? {
+        guard let memory = confirmedNumbered, let number = NumberedNavigation.correctionNumber(text) else { return nil }
+        guard now.timeIntervalSince(memory.at) <= NumberedNavigation.ttl else {
+            confirmedNumbered = nil
+            return nil
+        }
+        guard NumberedNavigation.sameWindow(memory, now: pageNow, frontPID: frontmostPID()) else { return nil }
+        guard let seen = await screen() else { return nil }
+        let privateOrChat = SafetyGate.isPrivate(app: seen.app, title: seen.title) || SystemTurn.isChatApp(seen.app) || seen.chatName != nil
+        guard NumberedNavigation.sameDocument(memory, now: pageNow, frontPID: frontmostPID(), app: seen.app, title: seen.title,
+                                              browser: SafetyGate.isBrowser(seen.app), privateOrChat: privateOrChat) else { return nil }
+        let candidates = seen.controls.map {
+            NumberedNavigation.Candidate(label: $0.label, role: $0.role, enabled: $0.isEnabled, isField: $0.isField, risky: SafetyGate.isRisky(label: $0.label))
+        }
+        guard let label = NumberedNavigation.sibling(of: memory, number: number, candidates: candidates, now: now) else { return nil }
+        return TerraDecision(action: .click, value: label, target: "")
     }
 
     /// The window and not a tab, a file or the app. Shortcuts close other things in some apps, and its X never does.
@@ -72,7 +103,13 @@ final class NavigationShortcut {
         last = Scroll(direction: decision.value, pid: app.pid, windowID: windowID, at: now)
     }
 
-    func reset() { last = nil }
+    /// "Nova conversa" and cancel both reach this through the Conductor's reset of the live context: a remembered move never outlives them.
+    func reset() {
+        last = nil
+        Self.confirmedNumbered = nil
+    }
+
+    private static func frontmostPID() -> Int? { NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) } }
 
     private func recent(in app: Toolbox.Target?, now: Date) -> Scroll? {
         guard let last, last.pid == app?.pid, (0...Self.memory).contains(now.timeIntervalSince(last.at)) else { return nil }

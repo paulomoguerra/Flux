@@ -386,11 +386,20 @@ private struct MemoryPane: View {
     let conductor: Conductor
     let pt: Bool
     @State private var confirmingErase = false
+    @State private var confirmingReset = false
+    /// What the last "Zerar" said, kept on screen so the person sees where the archive is.
+    @State private var resetMessage: String?
 
     var body: some View {
         @Bindable var settings = conductor.settings
         let mind = conductor.mind
         Form {
+            if let problem = mind.lastError {
+                // The last memory change did not happen as asked. The text names files only, never what was written.
+                Section {
+                    Text(problem.message(pt: pt)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                } header: { Text(pt ? "Aviso da memória" : "Memory notice") }
+            }
             Section {
                 Toggle(pt ? "Lembrar tarefas recentes" : "Remember recent tasks", isOn: $settings.taskMemory)
                     .onChange(of: settings.taskMemory) { if !settings.taskMemory { conductor.clearTasks() } }
@@ -430,16 +439,37 @@ private struct MemoryPane: View {
                         Button(pt ? "Apagar tudo" : "Erase everything", role: .destructive) { conductor.forgetEverything() }
                         Button(pt ? "Cancelar" : "Cancel", role: .cancel) {}
                     } message: {
-                        Text(pt ? "O arquivo Me.md ficará vazio. Esta ação é irreversível." : "This empties Me.md and cannot be undone.")
+                        Text(pt ? "Apaga as linhas de Me.md, Preferences.md, Learnings.md e Projects/, e as tarefas recentes. Esta ação é irreversível."
+                                : "Erases the lines in Me.md, Preferences.md, Learnings.md and Projects/, and the recent tasks. This cannot be undone.")
                     }
                 }
             } header: { Text(pt ? "Sobre você" : "About you") }
+            Section {
+                Button(pt ? "Zerar o que aprendi…" : "Reset what I learned…") { confirmingReset = true }
+                    .confirmationDialog(pt ? "Zerar o que aprendi?" : "Reset what I learned?", isPresented: $confirmingReset,
+                                        titleVisibility: .visible) {
+                        Button(pt ? "Zerar" : "Reset") { resetMessage = mind.resetLearning(pt: pt) }
+                        Button(pt ? "Cancelar" : "Cancel", role: .cancel) {}
+                    } message: {
+                        Text(pt ? "Preferências, lições e notas de projeto saem daqui e vão para uma pasta em Archive/, com a data. Você pode lê-las ou copiá-las de volta à mão. Nada é apagado."
+                                : "Preferences, lessons and project notes move to a folder in Archive/, named by date. You can read them or copy them back by hand. Nothing is deleted.")
+                    }
+                if let message = resetMessage { Hint(message) }
+                Hint(pt ? "Archive/ guarda o que foi zerado: Preferences.md, Learnings.md e a pasta Projects/. Me.md, Soul.md, Agents.md, o diário e as rotinas aprendidas não entram nela."
+                        : "Archive/ keeps what was reset: Preferences.md, Learnings.md and the Projects/ folder. Me.md, Soul.md, Agents.md, the journal and learned routines are not in it.")
+            } header: { Text(pt ? "Zerar o que aprendi" : "Reset what I learned") }
             Section {
                 Toggle(pt ? "Aprender com tarefas concluídas" : "Learn from completed tasks", isOn: $settings.learnSkills)
                 Toggle(pt ? "Registrar os apps que uso" : "Track which apps I use", isOn: $settings.trackActivity)
                 Toggle(pt ? "Manter um diário de conversas" : "Keep a conversation journal", isOn: $settings.keepJournal).onChange(of: settings.keepJournal) { if !settings.keepJournal { conductor.clearTasks() } }
             } header: { Text(pt ? "Histórico local" : "Local history") } footer: {
                 Hint(pt ? "Flux aprendeu \(mind.recipeCount) rotinas em \(mind.skilledApps) apps. Diga “aprende isso” para guardar passos que deram certo ou “não funcionou” para corrigir a última rotina." : "Flux has learned \(mind.recipeCount) routines in \(mind.skilledApps) apps. Say “learn this” to save steps or “that didn't work” to correct the last routine.")
+            }
+            Section {
+                Toggle(pt ? "Acompanhar a janela em uso" : "Follow the window in use", isOn: $settings.liveAwareness)
+            } header: { Text(pt ? "Acompanhamento ao vivo" : "Live follow-up") } footer: {
+                Hint(pt ? "Desligado de fábrica. Ligado, o Flux percebe quando você troca de app e lê a janela e o campo em foco quando age, para não perder o fio. O acompanhamento não grava a tela nem tira capturas. O que ele percebe entra só no pedido da vez e não fica guardado no diário nem na memória. Modelos na nuvem recebem isso só com “Incluir memórias e conversa recente” ligado. Apps privados (e-mail, senhas, bancos, conversas) mostram só o nome."
+                    : "Off by default. When on, Flux notices when you switch apps, and reads the window and the focused field when it acts, so it keeps the thread. The follow-up does not record the screen or take screenshots. What it notices goes only into the current request and is not kept in the journal or in memory. Cloud models get it only with “Include memories and recent conversation” on. Private apps (mail, passwords, banks, chats) show only their name.")
             }
             Section(pt ? "Pasta de memória" : "Memory folder") {
                 FolderRow(path: $settings.vaultPath, pt: pt) { mind.reloadVault() }
@@ -525,7 +555,7 @@ private struct PrivacyPane: View {
             Section {
                 Toggle(pt ? "Incluir memórias e conversa recente" : "Include memories and recent conversation", isOn: $settings.shareContext)
             } header: { Text(pt ? "Modelos na nuvem" : "Cloud models") } footer: {
-                Hint(pt ? "O provedor recebe o pedido, o tipo de janela ativa e os resultados das ferramentas usadas, inclusive conteúdo da tela, do calendário, dos lembretes e das notas quando você pede algo sobre eles. Esta opção acrescenta seu nome, memórias relevantes, atividade, três tarefas e até oito falas recentes." : "The provider receives the request, active workspace type and tool results, including screen, calendar, reminder and note content when you ask about it. Turning this on adds your name, relevant memories, app activity, three tasks and up to eight recent messages.")
+                Hint(pt ? "O provedor recebe o pedido, o tipo de janela ativa e os resultados das ferramentas usadas, inclusive conteúdo da tela, do calendário, dos lembretes e das notas quando você pede algo sobre eles. Esta opção acrescenta seu nome, memórias relevantes, atividade, as últimas dez falas com o que o Flux fez em cada uma, e o nome da janela e dos botões que estão nela. De conversas, e-mail, bancos e senhas vai só o nome do app." : "The provider receives the request, active workspace type and tool results, including screen, calendar, reminder and note content when you ask about it. Turning this on adds your name, relevant memories, app activity, the last ten things said with what Flux did for each, and the name of the window and of the buttons in it. Of conversations, mail, banks and passwords only the app is named.")
             }
             AppleDataSection(settings: settings, pt: pt)
             Section {

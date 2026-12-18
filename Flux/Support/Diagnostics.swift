@@ -65,7 +65,7 @@ enum Diagnostics {
     static func reason(_ message: String) -> String {
         let value = AppIndex.fold(message)
         for (match, code) in [
-            ("ja ha um texto", "busy"), ("already a draft", "busy"), ("recus", "refused"), ("refus", "refused"), ("bloquead", "blocked"), ("blocked", "blocked"), ("stale", "stale_element"),
+            ("ja ha um texto", "busy"), ("already a draft", "busy"), ("ja ha outro rascunho", "busy"), ("another draft", "busy"), ("recus", "refused"), ("refus", "refused"), ("bloquead", "blocked"), ("blocked", "blocked"), ("stale", "stale_element"),
             ("tempo", "timeout"), ("timeout", "timeout"), ("timed out", "timeout"), ("did not answer", "timeout"),
             ("app_not_installed", "app_not_installed"), ("nao se moveu", "stationary"), ("mudou", "changed"),
             ("expired", "expired"), ("expirou", "expired"), ("nao encontrei", "missing"), ("nao achei", "missing"),

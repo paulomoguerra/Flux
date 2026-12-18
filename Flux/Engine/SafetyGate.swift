@@ -59,6 +59,17 @@ enum SafetyGate {
     private static let backingOut: Set<String> = ["cancelar", "cancel", "fechar", "close", "voltar", "back", "agora nao", "not now", "nao", "no"]
     static func backsOut(_ label: String) -> Bool { backingOut.contains(QuickCommand.normal(label)) }
 
+    /// The same for a page in a browser, which only its title tells.
+    static func isPrivate(app: String, title: String) -> Bool {
+        isPrivate(app) || writesToPeople(title) || SystemTurn.isChatApp(app) || isBrowser(app) && AppIndex.fold(title).contains(
+            /\b(?:gmail|e-?mail|inbox|caixa de entrada|outlook|banco|bank\w*|itau|bradesco|nubank|santander|caixa|inter|extrato|fatura|cartao|pix|senhas?|passwords?|login|sign in|entrar|checkout|pagamento|payment|saude|health|exame|laudo|prontuario|imposto|gov\.br|whatsapp|messenger|direct|mensagens|messages|chat)\b/)
+    }
+
+    /// Where even the names of things are nobody else's business.
+    static func isPrivate(_ app: String) -> Bool {
+        AppIndex.fold(app).contains(/1password|bitwarden|keychain|chaves|senhas|passwords|mail|outlook|spark|banco|bank|nubank|itau|bradesco|saude|health/)
+    }
+
     static func isTerminal(_ app: String) -> Bool { terminalApps.contains { app.lowercased().contains($0) } }
 
     static func isBrowser(_ app: String) -> Bool { !Set(QuickCommand.normal(app).split(separator: " ").map(String.init)).isDisjoint(with: browsers) }
@@ -333,7 +344,7 @@ enum SafetyGate {
     private static func deletes(_ tool: String, _ arguments: String) -> Bool {
         tool.lowercased().contains(/delete|remove|trash|erase|purge/) || arguments.lowercased().contains(/"(?:overwrite|replace|force)"\s*:\s*true/)
     }
-    private static let cancelling = ["cancela", "cancele", "cancelar", "desmarca", "desmarque", "desmarcar", "risca", "cancel"]
+    private static let cancelling = ["cancela", "cancele", "cancelar", "desmarca", "desmarque", "desmarcar", "risca", "cancel", "desfaz", "desfaca", "desfazer", "undo"]
 
     /// Whether the user ordered a change to something that exists: moving, correcting, renaming or removing it.
     static func asksToChange(_ request: String) -> Bool {

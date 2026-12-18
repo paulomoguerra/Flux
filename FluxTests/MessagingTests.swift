@@ -124,4 +124,11 @@ import Testing
         ("Could not type: the requested field is no longer available.", "no_field"),
     ])
     func whyAConversationDidNotOpenIsLogged(said: String, code: String) { #expect(Diagnostics.reason(said) == code) }
+
+    /// A second draft refused because one is already waiting was logged as "other", like a failure.
+    @Test(arguments: [
+        "Já há outro rascunho para Ana. Deixei como estava e não escrevi nem enviei nada. Envie ou apague esse texto antes.",
+        "There is another draft already for Ana. I left it as it was and wrote and sent nothing. Send or clear it first.",
+    ])
+    func aDraftAlreadyWaitingIsLoggedAsBusy(said: String) { #expect(Diagnostics.reason(said) == "busy") }
 }

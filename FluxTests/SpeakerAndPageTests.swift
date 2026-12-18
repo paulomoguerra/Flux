@@ -34,6 +34,8 @@ import Foundation
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
+        #expect(settings.recognizer == .cohere && !settings.hearsLive)
+        settings.recognizer = .apple
         #expect(!settings.onlyMyVoice && settings.strictVoice && settings.hearsLive)
         settings.onlyMyVoice = true
         let restored = AppSettings(defaults: defaults)
